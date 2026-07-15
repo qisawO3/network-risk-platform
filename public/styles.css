@@ -407,10 +407,42 @@ tr:hover td {
   font-weight: 700;
 }
 
-.radar-pending {
+.radar-pending,
+.radar-review-field {
   color: #b42318;
   background: #fff4f2;
   font-weight: 700;
+}
+
+.review-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 150px;
+}
+
+.review-cell button {
+  padding: 7px 10px;
+}
+
+.review-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.review-badge.is-pending {
+  background: #fff4e5;
+  color: #b54708;
+}
+
+.review-badge.is-approved {
+  background: #ecfdf3;
+  color: #067647;
 }
 
 dialog {
@@ -462,6 +494,19 @@ dialog::backdrop {
 .form-grid input,
 .form-grid select {
   width: 100%;
+}
+
+.review-context {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.review-status {
+  min-height: 45px;
+  padding: 14px 20px 0;
+  color: #b54708;
+  line-height: 1.5;
 }
 
 menu {

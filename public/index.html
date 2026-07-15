@@ -57,7 +57,7 @@
             <label>影响移动管线：<select name="mobilePipeImpact"></select></label>
             <button type="submit">查询</button>
           </form>
-          <div class="radar-note">隐患雷达来源于天津市政相关公告采集。当前已涉及字段为：事件发生地所属分公司、开始日期、信息来源、施工信息、具体路段、施工类型、处理人、更新时间；其他字段以红色标记为未涉及。</div>
+          <div class="radar-note">采集结果先进入待确认状态。人工审核并补齐红色字段后，记录会自动进入隐患详情；已确认记录不会被后续采集覆盖。</div>
           <div id="radar-crawl-status" class="radar-crawl-status" hidden></div>
           <div class="table-wrap">
             <table id="radar-table"></table>
@@ -106,6 +106,24 @@
         <menu>
           <button type="button" data-action="cancel-risk">取消</button>
           <button type="submit" id="save-risk">保存</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="review-dialog">
+      <form id="review-form">
+        <div class="dialog-head">
+          <div>
+            <h2>审核雷达隐患</h2>
+            <div id="review-context" class="review-context"></div>
+          </div>
+          <button type="button" class="icon-button" data-action="close-review" title="关闭">×</button>
+        </div>
+        <div id="review-status" class="review-status" aria-live="polite"></div>
+        <div class="form-grid" id="review-form-grid"></div>
+        <menu>
+          <button type="button" data-action="close-review">取消</button>
+          <button type="submit">确认并导入隐患详情</button>
         </menu>
       </form>
     </dialog>

@@ -60,17 +60,18 @@ const state = {
   detail: [],
   user: null,
   csrfToken: "",
+  reviewingRiskId: "",
   selected: { radar: new Set(), detail: new Set() }
 };
 
 const optionSets = {
   company: ["全部", "城一", "城二", "城三", "滨海新区", "北辰", "东丽", "西青", "武清", "宁河", "静海", "宝坻", "津南", "蓟州", "需研判"],
-  mobilePipeImpact: ["全部", "是", "否"],
+  mobilePipeImpact: ["全部", "待确认", "是", "否"],
   businessLevel: ["全部", "家客", "接入层", "骨干光缆"],
-  source: ["全部", "隐患雷达", "分公司上报", "客响中心上报"],
+  source: ["全部", "天津市公安局交管通知公告", "隐患雷达", "分公司上报", "客响中心上报"],
   resolved: ["全部", "未消除", "已消除"],
   riskLevel: ["无", "低", "中", "高"],
-  constructionType: ["市政施工", "排水施工", "水利施工", "修复", "雨污分流"],
+  constructionType: ["市政施工", "排水施工", "管线施工", "道路养护", "水利施工", "修复", "雨污分流"],
   customerImpact: ["待确认", "是", "否"],
   accessImpact: ["待确认", "是", "否"],
   backboneImpact: ["待确认", "是", "否"]
@@ -114,12 +115,11 @@ function formParams(form) {
 async function fetchRisks(scope) {
   const form = scope === "radar" ? qs("#radar-filters") : qs("#detail-filters");
   const params = formParams(form);
+  params.set("view", scope);
   const response = await apiFetch(`/api/risks?${params}`);
   const data = await readResponse(response);
   if (!response.ok) return;
-  state[scope] = scope === "radar"
-    ? data.items.filter((item) => item.source === "隐患雷达" || item.source === "天津市公安局交管通知公告")
-    : data.items;
+  state[scope] = data.items;
   renderTable(scope);
 }
 
@@ -129,26 +129,34 @@ function renderTable(scope) {
   const header = [
     `<th class="check-cell"><input type="checkbox" data-check-all="${scope}"></th>`,
     "<th>序号</th>",
+    ...(scope === "radar" ? ["<th>审核状态</th>"] : []),
     ...columns.map(([key, label]) => {
-      const isPending = scope === "radar" && !radarActiveFields.has(key);
+      const isReviewField = scope === "radar" && !radarActiveFields.has(key);
       const text = scope === "radar" && radarLabels[key] ? radarLabels[key] : label;
-      return `<th class="${isPending ? "radar-pending" : ""}">${text}</th>`;
+      return `<th class="${isReviewField ? "radar-review-field" : ""}">${text}</th>`;
     })
   ].join("");
   const rows = state[scope].map((item, index) => {
+    const awaitingReview = item.workflowStage === "radar_pending";
     const cells = columns.map(([key]) => {
-      const isPending = scope === "radar" && !radarActiveFields.has(key);
-      const value = isPending ? (item[key] || "未涉及") : (item[key] || "");
+      const isReviewField = scope === "radar" && !radarActiveFields.has(key);
+      const value = awaitingReview && isReviewField ? "待确认" : (item[key] || "");
       const className = [
         key === "riskLevel" && value === "高" ? "status-high" : "",
         key === "riskLevel" && value === "中" ? "status-mid" : "",
-        isPending ? "radar-pending" : ""
+        awaitingReview && isReviewField ? "radar-pending" : ""
       ].filter(Boolean).join(" ");
       return `<td class="${className}" title="${escapeHtml(value)}">${escapeHtml(value)}</td>`;
     }).join("");
-    return `<tr><td class="check-cell"><input type="checkbox" data-id="${item.id}" data-scope="${scope}" ${selected.has(item.id) ? "checked" : ""}></td><td>${index + 1}</td>${cells}</tr>`;
+    const reviewCell = scope === "radar"
+      ? (awaitingReview
+        ? `<td class="review-cell"><span class="review-badge is-pending">待确认</span><button type="button" data-action="review-risk" data-risk-id="${escapeHtml(item.id)}">审核</button></td>`
+        : `<td class="review-cell" title="审核人：${escapeHtml(item.reviewedBy || "")}；审核时间：${escapeHtml(item.reviewedAt || "")}"><span class="review-badge is-approved">已确认</span></td>`)
+      : "";
+    return `<tr><td class="check-cell"><input type="checkbox" data-id="${item.id}" data-scope="${scope}" ${selected.has(item.id) ? "checked" : ""}></td><td>${index + 1}</td>${reviewCell}${cells}</tr>`;
   }).join("");
-  table.innerHTML = `<thead><tr>${header}</tr></thead><tbody>${rows || `<tr><td colspan="${columns.length + 2}">暂无数据</td></tr>`}</tbody>`;
+  const columnCount = columns.length + 2 + (scope === "radar" ? 1 : 0);
+  table.innerHTML = `<thead><tr>${header}</tr></thead><tbody>${rows || `<tr><td colspan="${columnCount}">暂无数据</td></tr>`}</tbody>`;
 }
 
 function escapeHtml(value) {
@@ -169,8 +177,7 @@ function setupFilters() {
   });
 }
 
-function setupForm() {
-  const grid = qs("#form-grid");
+function buildRiskFormGrid(grid) {
   grid.innerHTML = columns.map(([key, label]) => {
     const required = requiredRiskFields.has(key);
     const requiredMark = required ? '<span class="required-mark">*</span>' : "";
@@ -186,17 +193,26 @@ function setupForm() {
     const placeholder = key === "owner" ? ' placeholder="请填写处理人姓名"' : "";
     return `<label><span>${label}${requiredMark}</span><input name="${key}" type="${type}"${requiredAttr}${placeholder}></label>`;
   }).join("");
+}
+
+function setupForm() {
+  buildRiskFormGrid(qs("#form-grid"));
+  buildRiskFormGrid(qs("#review-form-grid"));
   resetRiskForm();
 }
 
-function resetRiskForm() {
-  const form = qs("#risk-form");
+function setFormDefaults(form) {
   form.reset();
-  qs("select[name='resolved']").value = "未消除";
-  qs("select[name='riskLevel']").value = "无";
+  form.elements.namedItem("resolved").value = "未消除";
+  form.elements.namedItem("riskLevel").value = "无";
   for (const name of ["customerImpact", "accessImpact", "backboneImpact"]) {
-    qs(`select[name='${name}']`).value = "待确认";
+    form.elements.namedItem(name).value = "待确认";
   }
+  form.elements.namedItem("mobilePipeImpact").value = "待确认";
+}
+
+function resetRiskForm() {
+  setFormDefaults(qs("#risk-form"));
 }
 
 function cancelRisk() {
@@ -343,6 +359,63 @@ async function addRisk(event) {
   qs("#risk-dialog").close();
   resetRiskForm();
   await reloadAll();
+}
+
+function openReviewDialog(riskId) {
+  const item = state.radar.find((risk) => risk.id === riskId && risk.workflowStage === "radar_pending");
+  if (!item) {
+    alert("该雷达记录已审核或已被刷新，请重新查询。");
+    return;
+  }
+  state.reviewingRiskId = item.id;
+  const form = qs("#review-form");
+  setFormDefaults(form);
+  for (const [key] of columns) {
+    const field = form.elements.namedItem(key);
+    if (!field) continue;
+    const rawValue = String(item[key] || "").trim();
+    const value = ["未涉及", "待确认"].includes(rawValue) && !radarActiveFields.has(key) ? "" : rawValue;
+    if (field.tagName === "SELECT") {
+      const hasOption = [...field.options].some((option) => option.value === value);
+      if (value && hasOption) field.value = value;
+    } else if (value) {
+      field.value = value;
+    }
+  }
+  form.elements.namedItem("updatedAt").value = new Date().toISOString().slice(0, 10);
+  qs("#review-context").textContent = `${item.company || "需研判"} · ${item.route || "路段待研判"} · ${item.startDate || "日期待确认"}`;
+  qs("#review-status").textContent = "红色星号字段填写完整后，记录才会进入隐患详情。";
+  qs("#review-form-grid").scrollTop = 0;
+  qs("#review-dialog").showModal();
+}
+
+function closeReviewDialog() {
+  state.reviewingRiskId = "";
+  qs("#review-dialog").close();
+  qs("#review-form").reset();
+}
+
+async function approveRadar(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const submit = form.querySelector("button[type='submit']");
+  submit.disabled = true;
+  qs("#review-status").textContent = "正在确认并写入隐患详情...";
+  const response = await apiFetch(`/api/risks/${encodeURIComponent(state.reviewingRiskId)}/approve`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(Object.fromEntries(new FormData(form).entries()))
+  });
+  const data = await readResponse(response);
+  submit.disabled = false;
+  if (!response.ok) {
+    qs("#review-status").textContent = data.error || "审核失败，未导入隐患详情。";
+    return;
+  }
+  closeReviewDialog();
+  await reloadAll();
+  alert("审核完成，已导入隐患详情。");
 }
 
 async function deleteSelected(scope) {
@@ -569,9 +642,14 @@ function bindEvents() {
     fetchRisks("detail");
   });
   qs("#risk-form").addEventListener("submit", addRisk);
+  qs("#review-form").addEventListener("submit", approveRadar);
   qs("#risk-dialog").addEventListener("cancel", (event) => {
     event.preventDefault();
     cancelRisk();
+  });
+  qs("#review-dialog").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeReviewDialog();
   });
   qs("#radar-import").addEventListener("change", (event) => importCsv(event.target.files[0]));
   qs("#detail-import").addEventListener("change", (event) => importCsv(event.target.files[0]));
@@ -599,11 +677,15 @@ function bindEvents() {
     const action = button.dataset.action;
     if (action === "add") qs("#risk-dialog").showModal();
     if (action === "cancel-risk") cancelRisk();
+    if (action === "review-risk") openReviewDialog(button.dataset.riskId);
+    if (action === "close-review") closeReviewDialog();
     if (action === "delete") deleteSelected(button.dataset.table);
     if (action === "template") download("/api/template");
     if (action === "export") {
       const form = button.dataset.scope === "radar" ? qs("#radar-filters") : qs("#detail-filters");
-      download(`/api/export?${formParams(form)}`);
+      const params = formParams(form);
+      params.set("view", button.dataset.scope);
+      download(`/api/export?${params}`);
     }
     if (action === "history") showHistory();
     if (action === "history-template") download("/api/history/template");
