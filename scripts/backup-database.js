@@ -6,6 +6,13 @@ const { loadDotEnvSync, resolveDatabasePath, resolveBackupDirectory } = require(
 const root = path.join(__dirname, "..");
 loadDotEnvSync(root);
 
+function countTable(database, tableName) {
+  const exists = database.prepare(
+    "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = ?"
+  ).get(tableName).count;
+  return Number(exists) ? Number(database.prepare(`SELECT COUNT(*) AS count FROM ${tableName}`).get().count) : 0;
+}
+
 function timestamp() {
   const date = new Date();
   const pad = (value) => String(value).padStart(2, "0");
@@ -30,15 +37,15 @@ async function main() {
 
   const snapshot = new DatabaseSync(destination, { readOnly: true });
   const integrity = snapshot.prepare("PRAGMA integrity_check").get().integrity_check;
-  const riskCount = Number(snapshot.prepare("SELECT COUNT(*) AS count FROM risks").get().count);
+  const riskCount = countTable(snapshot, "risks");
+  const interruptionEventCount = countTable(snapshot, "interruption_events");
   snapshot.close();
   if (integrity !== "ok") throw new Error(`备份完整性检查失败：${integrity}`);
   console.log(`数据库备份完成：${destination}`);
-  console.log(`完整性检查：通过；隐患记录：${riskCount} 条。`);
+  console.log(`完整性检查：通过；隐患记录：${riskCount} 条；历史中断事件：${interruptionEventCount} 条。`);
 }
 
 main().catch((error) => {
   console.error(error.message);
   process.exitCode = 1;
 });
-

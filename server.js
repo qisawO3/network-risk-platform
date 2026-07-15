@@ -220,13 +220,14 @@ function filtersFromSearchParams(params) {
 
 async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/config/status") {
+    const interruptionStatus = interruptionRepository.summary();
     json(res, 200, {
       deepseekConfigured: Boolean(process.env.DEEPSEEK_API_KEY),
       deepseekModel: process.env.DEEPSEEK_MODEL || "deepseek-chat",
       database: "sqlite",
       riskCount: riskRepository.count(),
-      interruptionMode: interruptionRepository.summary().mode,
-      interruptionEventCount: interruptionRepository.summary().totalEvents
+      interruptionMode: interruptionStatus.mode,
+      interruptionEventCount: interruptionStatus.totalEvents
     });
     return;
   }

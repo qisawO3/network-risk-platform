@@ -7,6 +7,13 @@ const root = path.join(__dirname, "..");
 const runtimeFile = path.join(root, ".runtime", "server.json");
 loadDotEnvSync(root);
 
+function countTable(database, tableName) {
+  const exists = database.prepare(
+    "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = ?"
+  ).get(tableName).count;
+  return Number(exists) ? Number(database.prepare(`SELECT COUNT(*) AS count FROM ${tableName}`).get().count) : 0;
+}
+
 function timestamp() {
   return new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
@@ -16,7 +23,10 @@ function assertValidDatabase(databasePath) {
   try {
     const integrity = database.prepare("PRAGMA integrity_check").get().integrity_check;
     if (integrity !== "ok") throw new Error(`数据库完整性检查失败：${integrity}`);
-    return Number(database.prepare("SELECT COUNT(*) AS count FROM risks").get().count);
+    return {
+      riskCount: countTable(database, "risks"),
+      interruptionEventCount: countTable(database, "interruption_events")
+    };
   } finally {
     database.close();
   }
@@ -52,7 +62,7 @@ async function main() {
   const target = resolveDatabasePath(root);
   if (source === target) throw new Error("备份文件不能与当前数据库是同一个文件。");
   assertTargetIsStopped(target);
-  const restoredCount = assertValidDatabase(source);
+  const restoredCounts = assertValidDatabase(source);
   fs.mkdirSync(path.dirname(target), { recursive: true });
 
   let safetyBackup = "";
@@ -76,7 +86,7 @@ async function main() {
   fs.renameSync(temporary, target);
 
   console.log(`数据库恢复完成：${target}`);
-  console.log(`恢复后隐患记录：${restoredCount} 条。`);
+  console.log(`恢复后隐患记录：${restoredCounts.riskCount} 条；历史中断事件：${restoredCounts.interruptionEventCount} 条。`);
   if (safetyBackup) console.log(`恢复前安全备份：${safetyBackup}`);
 }
 
