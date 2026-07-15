@@ -1,5 +1,6 @@
 const http = require("http");
 const fs = require("fs/promises");
+const fsSync = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
@@ -7,6 +8,7 @@ const { promisify } = require("util");
 const os = require("os");
 const { riskFields: fields } = require("./lib/risk-fields");
 const { RiskRepository } = require("./lib/risk-repository");
+const { resolveDatabasePath } = require("./lib/database-paths");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -17,7 +19,23 @@ const RADAR_SOURCES_FILE = path.join(ROOT, "data", "radar-sources.json");
 const RADAR_CACHE_FILE = path.join(ROOT, "data", "radar-cache.json");
 const RADAR_CRAWLER_SCRIPT = path.join(ROOT, "scripts", "crawl_radar.py");
 const execFileAsync = promisify(execFile);
+const RUNTIME_DIR = path.join(ROOT, ".runtime");
+const RUNTIME_FILE = path.join(RUNTIME_DIR, "server.json");
 let riskRepository;
+
+function writeRuntimeMarker(databasePath) {
+  fsSync.mkdirSync(RUNTIME_DIR, { recursive: true });
+  fsSync.writeFileSync(RUNTIME_FILE, JSON.stringify({ pid: process.pid, databasePath }));
+}
+
+function removeRuntimeMarker() {
+  try {
+    const marker = JSON.parse(fsSync.readFileSync(RUNTIME_FILE, "utf8"));
+    if (Number(marker.pid) === process.pid) fsSync.rmSync(RUNTIME_FILE, { force: true });
+  } catch {
+    // The marker may not exist if startup failed before the server opened.
+  }
+}
 
 function getLanAddresses() {
   return Object.values(os.networkInterfaces())
@@ -347,15 +365,13 @@ const server = http.createServer(async (req, res) => {
 
 loadDotEnv()
   .then(() => {
-    const configuredDatabasePath = process.env.DATABASE_PATH || path.join(ROOT, "data", "network-risk.db");
-    const databasePath = path.isAbsolute(configuredDatabasePath)
-      ? configuredDatabasePath
-      : path.resolve(ROOT, configuredDatabasePath);
+    const databasePath = resolveDatabasePath(ROOT);
     riskRepository = new RiskRepository({
       databasePath,
       legacyJsonPath: LEGACY_DATA_FILE
     });
     console.log(`SQLite database ready at ${databasePath} (${riskRepository.count()} risks)`);
+    writeRuntimeMarker(databasePath);
     server.listen(PORT, HOST, () => {
       console.log(`Network risk platform running locally at http://127.0.0.1:${PORT}`);
       for (const address of getLanAddresses()) {
@@ -371,6 +387,9 @@ loadDotEnv()
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     if (riskRepository) riskRepository.close();
+    removeRuntimeMarker();
     server.close(() => process.exit(0));
   });
 }
+
+process.on("exit", removeRuntimeMarker);

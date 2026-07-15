@@ -6,10 +6,12 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "migrate": "node --disable-warning=ExperimentalWarning scripts/migrate-data.js",
+    "db:backup": "node --disable-warning=ExperimentalWarning scripts/backup-database.js",
+    "db:restore": "node --disable-warning=ExperimentalWarning scripts/restore-database.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "test:api": "node --disable-warning=ExperimentalWarning scripts/smoke-api.js"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=24"
   }
 }
