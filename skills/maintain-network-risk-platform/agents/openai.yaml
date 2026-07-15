@@ -1,0 +1,7 @@
+interface:
+  display_name: "维护网络隐患平台"
+  short_description: "接手、维护、测试、部署和排障网络资源风险管控平台项目"
+  default_prompt: "使用 $maintain-network-risk-platform 接手网络资源风险管控平台，先核对现状，再安全完成开发或运维任务。"
+
+policy:
+  allow_implicit_invocation: true
