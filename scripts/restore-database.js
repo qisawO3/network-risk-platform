@@ -73,6 +73,7 @@ async function main() {
     const current = new DatabaseSync(target, { readOnly: true });
     try {
       await backup(current, safetyBackup);
+      fs.chmodSync(safetyBackup, 0o600);
     } finally {
       current.close();
     }
@@ -84,6 +85,7 @@ async function main() {
   fs.rmSync(`${target}-wal`, { force: true });
   fs.rmSync(`${target}-shm`, { force: true });
   fs.renameSync(temporary, target);
+  fs.chmodSync(target, 0o600);
 
   console.log(`数据库恢复完成：${target}`);
   console.log(`恢复后隐患记录：${restoredCounts.riskCount} 条；历史中断事件：${restoredCounts.interruptionEventCount} 条。`);

@@ -1,124 +1,219 @@
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn } = require("child_process");
 const { riskFields } = require("../lib/risk-fields");
 
-const baseUrl = process.env.BASE_URL || "http://127.0.0.1:3000";
-const marker = `数据库接口测试-${Date.now()}`;
-const createdIds = [];
+const root = path.join(__dirname, "..");
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "network-risk-api-"));
+const databasePath = path.join(directory, "integration.db");
+const port = 32000 + (process.pid % 1000);
+const baseUrl = `http://127.0.0.1:${port}`;
+const initialPassword = "Admin@Integration1";
+let serverProcess;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function request(pathname, options = {}) {
-  const response = await fetch(`${baseUrl}${pathname}`, options);
-  const contentType = response.headers.get("content-type") || "";
-  const body = contentType.includes("application/json") ? await response.json() : await response.text();
-  return { response, body };
+function createClient() {
+  let cookie = "";
+  let csrfToken = "";
+  return {
+    async request(pathname, options = {}) {
+      const method = options.method || "GET";
+      const headers = { ...(options.headers || {}) };
+      if (cookie) headers.cookie = cookie;
+      if (csrfToken && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+        headers["x-csrf-token"] = csrfToken;
+      }
+      const response = await fetch(`${baseUrl}${pathname}`, { ...options, method, headers });
+      const setCookie = response.headers.get("set-cookie");
+      if (setCookie) cookie = setCookie.split(";", 1)[0];
+      const contentType = response.headers.get("content-type") || "";
+      const body = contentType.includes("application/json") ? await response.json() : await response.text();
+      return { response, body };
+    },
+    setCsrf(value) {
+      csrfToken = value;
+    }
+  };
 }
 
-async function deleteCreated() {
-  if (!createdIds.length) return;
-  await request("/api/risks", {
-    method: "DELETE",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ids: createdIds })
+async function startServer() {
+  serverProcess = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server.js"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      DATABASE_PATH: databasePath,
+      INITIAL_ADMIN_PASSWORD: initialPassword,
+      COOKIE_SECURE: "0"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
   });
+  let diagnostics = "";
+  serverProcess.stderr.on("data", (chunk) => { diagnostics += chunk.toString(); });
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`临时服务启动超时：${diagnostics}`)), 10000);
+    serverProcess.stdout.on("data", (chunk) => {
+      diagnostics += chunk.toString();
+      if (diagnostics.includes("running locally")) {
+        clearTimeout(timeout);
+        resolve();
+      }
+    });
+    serverProcess.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`临时服务提前退出（${code}）：${diagnostics}`));
+    });
+  });
+}
+
+async function loginAndChangePassword(client, username, currentPassword, newPassword) {
+  const login = await client.request("/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username, password: currentPassword })
+  });
+  assert(login.response.ok, `${username} 登录失败`);
+  assert(login.body.user.mustChangePassword === true, `${username} 首次登录未要求改密`);
+  client.setCsrf(login.body.csrfToken);
+  const blocked = await client.request("/api/risks");
+  assert(blocked.response.status === 403 && blocked.body.code === "PASSWORD_CHANGE_REQUIRED", "首次改密限制未生效");
+  const changed = await client.request("/api/auth/change-password", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ currentPassword, newPassword })
+  });
+  assert(changed.response.ok && changed.body.user.mustChangePassword === false, `${username} 改密失败`);
+  client.setCsrf(changed.body.csrfToken);
+  return changed.body.user;
 }
 
 async function main() {
-  const statusBefore = await request("/api/config/status");
-  assert(statusBefore.response.ok, "状态接口不可用");
-  assert(statusBefore.body.database === "sqlite", "服务尚未切换到 SQLite");
+  await startServer();
+  const anonymous = createClient();
+  const anonymousRisks = await anonymous.request("/api/risks");
+  assert(anonymousRisks.response.status === 401, "未登录请求未被拦截");
+
+  const adminClient = createClient();
+  const badLogin = await adminClient.request("/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "Admin", password: "wrong" })
+  });
+  assert(badLogin.response.status === 401, "错误密码未被拒绝");
+  const admin = await loginAndChangePassword(adminClient, "Admin", initialPassword, "Admin@Changed2");
+  assert(admin.role === "admin", "初始管理员角色不正确");
+
+  const statusBefore = await adminClient.request("/api/config/status");
+  assert(statusBefore.response.ok && statusBefore.body.database === "sqlite", "状态接口不可用");
   const countBefore = statusBefore.body.riskCount;
   const interruptionCountBefore = statusBefore.body.interruptionEventCount;
 
-  const history = await request("/api/history");
-  assert(history.response.ok && Array.isArray(history.body.items), "历史中断查询接口失败");
-  assert(["demo", "real"].includes(history.body.mode), "历史中断数据状态无效");
-  const historyTemplate = await request("/api/history/template");
-  assert(historyTemplate.response.ok && historyTemplate.body.includes("事件编号"), "历史中断模板下载失败");
-  const historyCsv = [
-    "事件编号,分公司,影响业务,中断时间,恢复时间,数据来源",
-    `SMOKE-${Date.now()},城一,家客,2026-07-15 08:00:00,2026-07-15 09:00:00,接口测试`
-  ].join("\n");
-  const historyValidation = await request("/api/history/import?dryRun=1", {
+  const createdUser = await adminClient.request("/api/users", {
     method: "POST",
-    headers: { "content-type": "text/csv; charset=utf-8", "x-file-name": "smoke.csv" },
-    body: historyCsv
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      username: "worker01",
+      displayName: "测试维护人员",
+      role: "maintainer",
+      password: "Worker@Test1"
+    })
   });
-  assert(historyValidation.response.ok && historyValidation.body.validated === 1, "历史中断导入校验失败");
+  assert(createdUser.response.status === 201, "管理员创建维护人员失败");
+  const users = await adminClient.request("/api/users");
+  assert(users.body.items.length === 2, "用户列表数量不正确");
 
-  const invalid = await request("/api/risks", {
+  const maintainerClient = createClient();
+  await loginAndChangePassword(maintainerClient, "worker01", "Worker@Test1", "Worker@Changed2");
+  const maintainerRisks = await maintainerClient.request("/api/risks");
+  assert(maintainerRisks.response.ok, "维护人员查询权限异常");
+  const forbiddenDelete = await maintainerClient.request("/api/risks", {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids: [] })
+  });
+  assert(forbiddenDelete.response.status === 403 && forbiddenDelete.body.code === "ADMIN_REQUIRED", "维护人员越权未被拦截");
+
+  const invalid = await adminClient.request("/api/risks", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}"
   });
-  assert(invalid.response.status === 400, "不完整数据未被后端拦截");
+  assert(invalid.response.status === 400, "不完整隐患未被拦截");
 
+  const marker = `数据库接口测试-${Date.now()}`;
   const payload = {
-    company: "城一",
-    startDate: "2026-07-15",
-    source: "分公司上报",
-    constructionInfo: marker,
-    route: "接口测试路",
-    constructionType: "市政施工",
-    businessLevel: "家客",
-    customerImpact: "待确认",
-    accessImpact: "否",
-    backboneImpact: "否",
-    riskLevel: "中",
-    resolved: "未消除",
-    owner: "Admin"
+    company: "城一", startDate: "2026-07-15", source: "分公司上报",
+    constructionInfo: marker, route: "接口测试路", constructionType: "市政施工",
+    businessLevel: "家客", customerImpact: "待确认", accessImpact: "否",
+    backboneImpact: "否", riskLevel: "中", resolved: "未消除", owner: "Admin"
   };
-  const created = await request("/api/risks", {
+  const createdRisk = await adminClient.request("/api/risks", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
   });
-  assert(created.response.status === 201, "新增接口失败");
-  createdIds.push(created.body.item.id);
+  assert(createdRisk.response.status === 201, "新增隐患失败");
 
-  const exportResult = await request("/api/export?company=城一");
-  assert(exportResult.response.ok && exportResult.body.includes(marker), "导出结果未包含新增记录");
+  const exportResult = await adminClient.request("/api/export?company=城一");
+  assert(exportResult.response.ok && exportResult.body.includes(marker), "导出未包含新增隐患");
 
   const labels = riskFields.map(([, label]) => label);
   const importedMarker = `${marker}-CSV`;
   const values = riskFields.map(([key]) => ({
-    company: "城二",
-    startDate: "2026-07-15",
-    source: "分公司上报",
-    constructionInfo: importedMarker,
-    route: "CSV测试路",
-    constructionType: "市政施工",
-    businessLevel: "接入层",
-    customerImpact: "否",
-    accessImpact: "待确认",
-    backboneImpact: "否",
-    riskLevel: "低",
-    resolved: "未消除",
-    owner: "Admin"
+    company: "城二", startDate: "2026-07-15", source: "分公司上报",
+    constructionInfo: importedMarker, route: "CSV测试路", constructionType: "市政施工",
+    businessLevel: "接入层", customerImpact: "否", accessImpact: "待确认",
+    backboneImpact: "否", riskLevel: "低", resolved: "未消除", owner: "Admin"
   }[key] || ""));
-  const imported = await request("/api/import", {
+  const imported = await adminClient.request("/api/import", {
     method: "POST",
     headers: { "content-type": "text/csv; charset=utf-8" },
     body: `${labels.join(",")}\n${values.join(",")}`
   });
   assert(imported.response.ok && imported.body.imported === 1, "CSV 导入失败");
 
-  const listAfterImport = await request("/api/risks");
+  const listAfterImport = await adminClient.request("/api/risks");
   const importedItem = listAfterImport.body.items.find((item) => item.constructionInfo === importedMarker);
   assert(importedItem, "CSV 导入记录未写入数据库");
-  createdIds.push(importedItem.id);
+  const deletedRisks = await adminClient.request("/api/risks", {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids: [createdRisk.body.item.id, importedItem.id] })
+  });
+  assert(deletedRisks.body.deleted === 2, "测试隐患清理失败");
 
-  await deleteCreated();
-  createdIds.length = 0;
-  const statusAfter = await request("/api/config/status");
-  assert(statusAfter.body.riskCount === countBefore, "测试数据清理后记录数未恢复");
-  assert(statusAfter.body.interruptionEventCount === interruptionCountBefore, "历史中断校验不应写入数据库");
-  console.log(`接口冒烟测试通过，数据库记录数保持 ${countBefore} 条。`);
+  const historyTemplate = await adminClient.request("/api/history/template");
+  assert(historyTemplate.response.ok && historyTemplate.body.includes("事件编号"), "历史中断模板失败");
+  const historyCsv = [
+    "事件编号,分公司,影响业务,中断时间,恢复时间,数据来源",
+    `SMOKE-${Date.now()},城一,家客,2026-07-15 08:00:00,2026-07-15 09:00:00,接口测试`
+  ].join("\n");
+  const historyValidation = await adminClient.request("/api/history/import?dryRun=1", {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8", "x-file-name": "smoke.csv" },
+    body: historyCsv
+  });
+  assert(historyValidation.response.ok && historyValidation.body.validated === 1, "历史中断预校验失败");
+
+  const deletedUser = await adminClient.request(`/api/users/${createdUser.body.item.id}`, { method: "DELETE" });
+  assert(deletedUser.response.ok, "管理员删除维护人员失败");
+  const deleteSelf = await adminClient.request(`/api/users/${admin.id}`, { method: "DELETE" });
+  assert(deleteSelf.response.status === 400, "删除当前管理员未被阻止");
+
+  const statusAfter = await adminClient.request("/api/config/status");
+  assert(statusAfter.body.riskCount === countBefore, "测试后隐患记录数未恢复");
+  assert(statusAfter.body.interruptionEventCount === interruptionCountBefore, "预校验不应写入中断数据");
+  console.log("安全接口测试通过：认证、首次改密、角色权限、用户管理和业务回归均正常。");
 }
 
-main().catch(async (error) => {
-  await deleteCreated();
+main().catch((error) => {
   console.error(error.message);
   process.exitCode = 1;
+}).finally(() => {
+  if (serverProcess && !serverProcess.killed) serverProcess.kill("SIGTERM");
 });

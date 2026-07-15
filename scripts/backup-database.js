@@ -31,6 +31,7 @@ async function main() {
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
     await backup(database, destination);
+    fs.chmodSync(destination, 0o600);
   } finally {
     database.close();
   }

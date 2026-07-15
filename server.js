@@ -11,6 +11,7 @@ const { RiskRepository } = require("./lib/risk-repository");
 const { resolveDatabasePath } = require("./lib/database-paths");
 const { interruptionFields } = require("./lib/interruption-fields");
 const { InterruptionRepository } = require("./lib/interruption-repository");
+const { AuthRepository } = require("./lib/auth-repository");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -22,9 +23,20 @@ const RADAR_CACHE_FILE = path.join(ROOT, "data", "radar-cache.json");
 const RADAR_CRAWLER_SCRIPT = path.join(ROOT, "scripts", "crawl_radar.py");
 const execFileAsync = promisify(execFile);
 const RUNTIME_DIR = path.join(ROOT, ".runtime");
-const RUNTIME_FILE = path.join(RUNTIME_DIR, "server.json");
+const RUNTIME_FILE = path.join(RUNTIME_DIR, PORT === 3000 ? "server.json" : `server-${PORT}.json`);
 let riskRepository;
 let interruptionRepository;
+let authRepository;
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function writeRuntimeMarker(databasePath) {
   fsSync.mkdirSync(RUNTIME_DIR, { recursive: true });
@@ -50,6 +62,7 @@ function getLanAddresses() {
 async function loadDotEnv() {
   const envPath = path.join(ROOT, ".env");
   try {
+    await fs.chmod(envPath, 0o600);
     const text = await fs.readFile(envPath, "utf8");
     for (const rawLine of text.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -104,6 +117,105 @@ const mimeTypes = {
 function send(res, status, body, type = "application/json; charset=utf-8") {
   res.writeHead(status, { "content-type": type });
   res.end(body);
+}
+
+function applySecurityHeaders(req, res) {
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("x-frame-options", "DENY");
+  res.setHeader("referrer-policy", "no-referrer");
+  res.setHeader("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader(
+    "content-security-policy",
+    "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  );
+  if (req.url.startsWith("/api/")) res.setHeader("cache-control", "no-store");
+}
+
+function parseCookies(req) {
+  return Object.fromEntries(String(req.headers.cookie || "").split(";").map((part) => {
+    const index = part.indexOf("=");
+    if (index < 0) return ["", ""];
+    return [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1).trim())];
+  }).filter(([key]) => key));
+}
+
+function setSessionCookie(res, token, maxAge = 8 * 60 * 60) {
+  const secure = process.env.COOKIE_SECURE === "1" ? "; Secure" : "";
+  res.setHeader(
+    "set-cookie",
+    `nrp_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`
+  );
+}
+
+function clientIp(req) {
+  return String(req.socket.remoteAddress || "");
+}
+
+function actor(req) {
+  return {
+    userId: req.auth.user.id,
+    username: req.auth.user.username,
+    ip: clientIp(req)
+  };
+}
+
+function loginAttemptKey(req, username) {
+  return `${clientIp(req)}|${String(username || "").trim().toLowerCase()}`;
+}
+
+function checkLoginRateLimit(req, username) {
+  const key = loginAttemptKey(req, username);
+  const now = Date.now();
+  const attempts = (loginAttempts.get(key) || []).filter((time) => now - time < LOGIN_WINDOW_MS);
+  if (attempts.length >= LOGIN_MAX_FAILURES) {
+    const retrySeconds = Math.ceil((LOGIN_WINDOW_MS - (now - attempts[0])) / 1000);
+    throw new HttpError(429, `登录失败次数过多，请在 ${retrySeconds} 秒后重试。`);
+  }
+  loginAttempts.set(key, attempts);
+}
+
+function recordLoginFailure(req, username) {
+  const key = loginAttemptKey(req, username);
+  const attempts = loginAttempts.get(key) || [];
+  attempts.push(Date.now());
+  loginAttempts.set(key, attempts);
+}
+
+function clearLoginFailures(req, username) {
+  loginAttempts.delete(loginAttemptKey(req, username));
+}
+
+function isAdminOnly(req, url) {
+  if (url.pathname === "/api/users" || url.pathname.startsWith("/api/users/")) return true;
+  if (req.method === "DELETE" && url.pathname === "/api/risks") return true;
+  if (req.method === "POST" && ["/api/import", "/api/radar/crawl", "/api/history/import"].includes(url.pathname)) return true;
+  return false;
+}
+
+function authenticateApiRequest(req, res, url) {
+  if (req.method === "POST" && url.pathname === "/api/auth/login") return true;
+  const token = parseCookies(req).nrp_session;
+  const session = authRepository.getSession(token);
+  if (!session) {
+    json(res, 401, { error: "登录已失效，请重新登录。", code: "AUTH_REQUIRED" });
+    return false;
+  }
+  req.auth = { ...session, token };
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
+  if (isMutation && req.headers["x-csrf-token"] !== session.csrfToken) {
+    json(res, 403, { error: "安全校验失败，请刷新页面后重试。", code: "CSRF_INVALID" });
+    return false;
+  }
+  const passwordRoutes = new Set(["/api/auth/me", "/api/auth/logout", "/api/auth/change-password"]);
+  if (session.user.mustChangePassword && !passwordRoutes.has(url.pathname)) {
+    json(res, 403, { error: "首次登录必须修改密码。", code: "PASSWORD_CHANGE_REQUIRED" });
+    return false;
+  }
+  if (isAdminOnly(req, url) && session.user.role !== "admin") {
+    json(res, 403, { error: "当前账号没有管理员权限。", code: "ADMIN_REQUIRED" });
+    return false;
+  }
+  return true;
 }
 
 function json(res, status, data) {
@@ -210,7 +322,12 @@ function dedupeRisks(items) {
 
 async function readBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 5 * 1024 * 1024) throw new HttpError(413, "请求内容超过 5MB 限制。");
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -219,6 +336,100 @@ function filtersFromSearchParams(params) {
 }
 
 async function handleApi(req, res, url) {
+  if (req.method === "POST" && url.pathname === "/api/auth/login") {
+    const payload = JSON.parse(await readBody(req) || "{}");
+    const username = String(payload.username || "").trim();
+    checkLoginRateLimit(req, username);
+    const user = authRepository.verifyCredentials(username, payload.password);
+    if (!user) {
+      recordLoginFailure(req, username);
+      authRepository.audit({
+        username,
+        action: "login.failure",
+        entityType: "session",
+        details: { reason: "invalid_credentials" },
+        ip: clientIp(req)
+      });
+      json(res, 401, { error: "账号或密码不正确。" });
+      return;
+    }
+    clearLoginFailures(req, username);
+    const session = authRepository.createSession(user.id, {
+      ip: clientIp(req),
+      userAgent: req.headers["user-agent"] || ""
+    });
+    authRepository.audit({
+      userId: user.id,
+      username: user.username,
+      action: "login.success",
+      entityType: "session",
+      ip: clientIp(req)
+    });
+    setSessionCookie(res, session.token);
+    json(res, 200, { user, csrfToken: session.csrfToken, expiresAt: session.expiresAt });
+    return;
+  }
+
+  if (!authenticateApiRequest(req, res, url)) return;
+
+  if (req.method === "GET" && url.pathname === "/api/auth/me") {
+    json(res, 200, {
+      user: req.auth.user,
+      csrfToken: req.auth.csrfToken,
+      expiresAt: req.auth.expiresAt
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+    authRepository.revokeSession(req.auth.token);
+    authRepository.audit({ ...actor(req), action: "logout", entityType: "session" });
+    setSessionCookie(res, "", 0);
+    json(res, 200, { loggedOut: true });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/change-password") {
+    const payload = JSON.parse(await readBody(req) || "{}");
+    try {
+      const user = authRepository.changePassword(req.auth.user.id, payload.currentPassword, payload.newPassword);
+      const session = authRepository.createSession(user.id, {
+        ip: clientIp(req),
+        userAgent: req.headers["user-agent"] || ""
+      });
+      setSessionCookie(res, session.token);
+      json(res, 200, { user, csrfToken: session.csrfToken, expiresAt: session.expiresAt });
+    } catch (error) {
+      json(res, 400, { error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/users") {
+    json(res, 200, { items: authRepository.listUsers() });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/users") {
+    const payload = JSON.parse(await readBody(req) || "{}");
+    try {
+      json(res, 201, { item: authRepository.createUser(payload, actor(req)) });
+    } catch (error) {
+      json(res, 400, { error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && url.pathname.startsWith("/api/users/")) {
+    const userId = decodeURIComponent(url.pathname.slice("/api/users/".length));
+    try {
+      json(res, 200, { item: authRepository.deleteUser(userId, actor(req)) });
+    } catch (error) {
+      json(res, 400, { error: error.message });
+    }
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config/status") {
     const interruptionStatus = interruptionRepository.summary();
     json(res, 200, {
@@ -256,13 +467,17 @@ async function handleApi(req, res, url) {
     const item = Object.fromEntries(fields.map(([key]) => [key, String(payload[key] || "").trim()]));
     item.id = crypto.randomUUID();
     item.updatedAt = item.updatedAt || new Date().toISOString().slice(0, 10);
-    json(res, 201, { item: riskRepository.create(item) });
+    const created = riskRepository.create(item);
+    authRepository.audit({ ...actor(req), action: "risk.create", entityType: "risk", entityId: created.id });
+    json(res, 201, { item: created });
     return;
   }
 
   if (req.method === "DELETE" && url.pathname === "/api/risks") {
     const payload = JSON.parse(await readBody(req) || "{}");
-    json(res, 200, { deleted: riskRepository.deleteByIds(payload.ids || []) });
+    const deleted = riskRepository.deleteByIds(payload.ids || []);
+    authRepository.audit({ ...actor(req), action: "risk.delete", entityType: "risk", details: { deleted } });
+    json(res, 200, { deleted });
     return;
   }
 
@@ -283,6 +498,7 @@ async function handleApi(req, res, url) {
       return item;
     });
     riskRepository.createMany(imported);
+    authRepository.audit({ ...actor(req), action: "risk.import", entityType: "risk", details: { imported: imported.length } });
     json(res, 200, { imported: imported.length });
     return;
   }
@@ -300,6 +516,12 @@ async function handleApi(req, res, url) {
       riskRepository.replaceRadarSources([currentSource, "隐患雷达"], uniqueFetched);
       imported = uniqueFetched.filter((item) => !beforeKeys.has(item.sourceUrl || [item.company, item.startDate, item.source, item.route, item.constructionInfo].join("|"))).length;
     }
+    authRepository.audit({
+      ...actor(req),
+      action: "radar.collect",
+      entityType: "risk",
+      details: { mode: crawlerResult.mode, scanned: isOnline ? (crawlerResult.scanned || fetched.length) : 0, imported }
+    });
     json(res, 200, {
       imported,
       scanned: isOnline ? (crawlerResult.scanned || fetched.length) : 0,
@@ -384,6 +606,15 @@ async function handleApi(req, res, url) {
         fileName,
         dryRun: url.searchParams.get("dryRun") === "1"
       });
+      if (!result.dryRun) {
+        authRepository.audit({
+          ...actor(req),
+          action: "interruption.import",
+          entityType: "interruption",
+          entityId: result.batchId,
+          details: { imported: result.imported, skipped: result.skipped, fileName }
+        });
+      }
       json(res, 200, result);
     } catch (error) {
       json(res, 400, { error: error.message });
@@ -410,12 +641,13 @@ async function serveStatic(req, res, url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  applySecurityHeaders(req, res);
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
     if (url.pathname.startsWith("/api/")) await handleApi(req, res, url);
     else await serveStatic(req, res, url);
   } catch (error) {
-    json(res, 500, { error: error.message });
+    json(res, error.status || 500, { error: error.message });
   }
 });
 
@@ -427,6 +659,10 @@ loadDotEnv()
       legacyJsonPath: LEGACY_DATA_FILE
     });
     interruptionRepository = new InterruptionRepository({ databasePath });
+    authRepository = new AuthRepository({
+      databasePath,
+      initialAdminPassword: process.env.INITIAL_ADMIN_PASSWORD || "Admin@2026!"
+    });
     console.log(`SQLite database ready at ${databasePath} (${riskRepository.count()} risks)`);
     writeRuntimeMarker(databasePath);
     server.listen(PORT, HOST, () => {
@@ -445,6 +681,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     if (riskRepository) riskRepository.close();
     if (interruptionRepository) interruptionRepository.close();
+    if (authRepository) authRepository.close();
     removeRuntimeMarker();
     server.close(() => process.exit(0));
   });
