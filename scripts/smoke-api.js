@@ -138,6 +138,35 @@ async function main() {
   });
   assert(forbiddenDelete.response.status === 403 && forbiddenDelete.body.code === "ADMIN_REQUIRED", "维护人员越权未被拦截");
 
+  const radarBefore = await maintainerClient.request("/api/risks?view=radar");
+  const detailBefore = await maintainerClient.request("/api/risks?view=detail");
+  const pendingRadar = radarBefore.body.items.find((item) => item.workflowStage === "radar_pending");
+  assert(pendingRadar, "未找到待审核雷达测试记录");
+  assert(!detailBefore.body.items.some((item) => item.id === pendingRadar.id), "待审核雷达不应进入隐患详情");
+  const approvedRadar = await maintainerClient.request(`/api/risks/${pendingRadar.id}/approve`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ...pendingRadar,
+      businessLevel: "接入层",
+      customerImpact: "待确认",
+      accessImpact: "是",
+      backboneImpact: "否",
+      riskLevel: "中",
+      resolved: "未消除",
+      owner: "测试维护人员"
+    })
+  });
+  assert(approvedRadar.response.ok && approvedRadar.body.item.workflowStage === "radar_approved", "维护人员审核雷达失败");
+  const detailAfterApproval = await maintainerClient.request("/api/risks?view=detail");
+  assert(detailAfterApproval.body.items.some((item) => item.id === pendingRadar.id), "审核记录未联动到隐患详情");
+  const duplicateApproval = await maintainerClient.request(`/api/risks/${pendingRadar.id}/approve`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(approvedRadar.body.item)
+  });
+  assert(duplicateApproval.response.status === 400, "重复审核未被拦截");
+
   const invalid = await adminClient.request("/api/risks", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -208,7 +237,7 @@ async function main() {
   const statusAfter = await adminClient.request("/api/config/status");
   assert(statusAfter.body.riskCount === countBefore, "测试后隐患记录数未恢复");
   assert(statusAfter.body.interruptionEventCount === interruptionCountBefore, "预校验不应写入中断数据");
-  console.log("安全接口测试通过：认证、首次改密、角色权限、用户管理和业务回归均正常。");
+  console.log("安全接口测试通过：认证、角色权限、用户管理、雷达审核联动和业务回归均正常。");
 }
 
 main().catch((error) => {

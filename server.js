@@ -448,6 +448,45 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  const radarApprovalMatch = url.pathname.match(/^\/api\/risks\/([^/]+)\/approve$/);
+  if (req.method === "POST" && radarApprovalMatch) {
+    const payload = JSON.parse(await readBody(req) || "{}");
+    const missing = requiredRiskFields.filter((key) => !String(payload[key] || "").trim());
+    if (missing.length) {
+      const labelByKey = Object.fromEntries(fields);
+      json(res, 400, {
+        error: `审核信息未填写完整，未导入隐患详情。缺少：${missing.map((key) => labelByKey[key]).join("、")}`,
+        missingFields: missing
+      });
+      return;
+    }
+    const invalidImpact = impactFields.find((key) => !impactOptions.has(String(payload[key]).trim()));
+    if (invalidImpact) {
+      json(res, 400, { error: "影响家客、影响接入层和影响骨干光缆只能选择是、否或待确认。" });
+      return;
+    }
+    const item = Object.fromEntries(fields.map(([key]) => [key, String(payload[key] || "").trim()]));
+    item.updatedAt = new Date().toISOString().slice(0, 10);
+    try {
+      const approved = riskRepository.approveRadar(
+        decodeURIComponent(radarApprovalMatch[1]),
+        item,
+        req.auth.user.username
+      );
+      authRepository.audit({
+        ...actor(req),
+        action: "risk.radar.approve",
+        entityType: "risk",
+        entityId: approved.id,
+        details: { route: approved.route, company: approved.company }
+      });
+      json(res, 200, { item: approved });
+    } catch (error) {
+      json(res, 400, { error: error.message });
+    }
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/risks") {
     const payload = JSON.parse(await readBody(req) || "{}");
     const missing = requiredRiskFields.filter((key) => !String(payload[key] || "").trim());
@@ -466,6 +505,7 @@ async function handleApi(req, res, url) {
     }
     const item = Object.fromEntries(fields.map(([key]) => [key, String(payload[key] || "").trim()]));
     item.id = crypto.randomUUID();
+    item.workflowStage = "detail";
     item.updatedAt = item.updatedAt || new Date().toISOString().slice(0, 10);
     const created = riskRepository.create(item);
     authRepository.audit({ ...actor(req), action: "risk.create", entityType: "risk", entityId: created.id });
@@ -487,7 +527,7 @@ async function handleApi(req, res, url) {
     const header = rows.shift() || [];
     const labelToKey = new Map(fields.map(([key, label]) => [label, key]));
     const imported = rows.map((row) => {
-      const item = { id: crypto.randomUUID(), updatedAt: new Date().toISOString().slice(0, 10) };
+      const item = { id: crypto.randomUUID(), updatedAt: new Date().toISOString().slice(0, 10), workflowStage: "detail" };
       header.forEach((label, index) => {
         const key = labelToKey.get(label.trim());
         if (key) item[key] = row[index] || "";
@@ -507,14 +547,12 @@ async function handleApi(req, res, url) {
     const crawlerResult = await runRadarCrawler();
     const fetched = (crawlerResult.items || []).map(normalizeRadarItem);
     const isOnline = crawlerResult.mode === "online";
-    const risks = riskRepository.list();
-    const beforeKeys = new Set(risks.map((item) => item.sourceUrl || [item.company, item.startDate, item.source, item.route, item.constructionInfo].join("|")));
     let imported = 0;
     if (isOnline) {
       const currentSource = crawlerResult.source || "天津市公安局交管通知公告";
       const uniqueFetched = dedupeRisks(fetched);
-      riskRepository.replaceRadarSources([currentSource, "隐患雷达"], uniqueFetched);
-      imported = uniqueFetched.filter((item) => !beforeKeys.has(item.sourceUrl || [item.company, item.startDate, item.source, item.route, item.constructionInfo].join("|"))).length;
+      const inserted = riskRepository.replaceRadarSources([currentSource, "隐患雷达"], uniqueFetched);
+      imported = inserted.length;
     }
     authRepository.audit({
       ...actor(req),
