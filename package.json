@@ -1,0 +1,14 @@
+{
+  "name": "network-risk-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Transmission network hidden-risk management site for local and LAN deployment.",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "migrate": "node --disable-warning=ExperimentalWarning scripts/migrate-data.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
