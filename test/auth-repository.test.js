@@ -32,10 +32,14 @@ test("管理员可创建用户，重复账号和弱密码会被拒绝", () => {
   const maintainer = repository.createUser({
     username: "maintainer01",
     displayName: "维护人员一",
+    phone: "022-12345678-801",
+    workUnit: "天津网络维护中心",
     role: "maintainer",
     password: "Maintain@Test1"
   }, { userId: admin.id, username: admin.username });
   assert.equal(maintainer.role, "maintainer");
+  assert.equal(maintainer.phone, "022-12345678-801");
+  assert.equal(maintainer.workUnit, "天津网络维护中心");
   assert.equal(repository.verifyCredentials("MAINTAINER01", "Maintain@Test1").id, maintainer.id);
   assert.throws(() => repository.createUser({
     username: "maintainer01",

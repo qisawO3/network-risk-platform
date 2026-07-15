@@ -119,6 +119,8 @@ async function main() {
     body: JSON.stringify({
       username: "worker01",
       displayName: "测试维护人员",
+      phone: "13800138000",
+      workUnit: "接口测试单位",
       role: "maintainer",
       password: "Worker@Test1"
     })
@@ -126,6 +128,8 @@ async function main() {
   assert(createdUser.response.status === 201, "管理员创建维护人员失败");
   const users = await adminClient.request("/api/users");
   assert(users.body.items.length === 2, "用户列表数量不正确");
+  const worker = users.body.items.find((item) => item.username === "worker01");
+  assert(worker.phone === "13800138000" && worker.workUnit === "接口测试单位", "用户联系方式未正确保存");
 
   const maintainerClient = createClient();
   await loginAndChangePassword(maintainerClient, "worker01", "Worker@Test1", "Worker@Changed2");

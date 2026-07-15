@@ -561,7 +561,7 @@ menu {
 
 .user-create-form {
   display: grid;
-  grid-template-columns: 1fr 1fr 170px 1fr auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: end;
   gap: 14px;
   padding: 20px;

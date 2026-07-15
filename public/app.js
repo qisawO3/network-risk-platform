@@ -553,6 +553,8 @@ function renderUsers(items) {
       <tr>
         <td>${escapeHtml(user.username)}</td>
         <td>${escapeHtml(user.displayName)}</td>
+        <td>${escapeHtml(user.phone || "")}</td>
+        <td>${escapeHtml(user.workUnit || "")}</td>
         <td>${role}</td>
         <td>${passwordState}</td>
         <td>${escapeHtml(String(user.createdAt || "").slice(0, 10))}</td>
@@ -561,8 +563,8 @@ function renderUsers(items) {
     `;
   }).join("");
   qs("#user-table").innerHTML = `
-    <thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>账号状态</th><th>创建日期</th><th>操作</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="6">暂无用户</td></tr>'}</tbody>
+    <thead><tr><th>账号</th><th>姓名</th><th>电话号码</th><th>工作单位</th><th>角色</th><th>账号状态</th><th>创建日期</th><th>操作</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="8">暂无用户</td></tr>'}</tbody>
   `;
 }
 
