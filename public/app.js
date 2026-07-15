@@ -212,9 +212,10 @@ function setupFilters() {
   });
 }
 
-function buildRiskFormGrid(grid) {
+function buildRiskFormGrid(grid, { review = false } = {}) {
   grid.innerHTML = columns.map(([key, label]) => {
     const required = requiredRiskFields.has(key);
+    const displayLabel = review && key === "owner" ? "审核人" : label;
     const requiredMark = required ? '<span class="required-mark">*</span>' : "";
     const requiredAttr = required ? " required" : "";
     if (optionSets[key]) {
@@ -222,17 +223,18 @@ function buildRiskFormGrid(grid) {
       const placeholder = ["customerImpact", "accessImpact", "backboneImpact", "resolved", "riskLevel"].includes(key)
         ? ""
         : '<option value="" selected disabled>请选择</option>';
-      return `<label><span>${label}${requiredMark}</span><select name="${key}"${requiredAttr}>${placeholder}${options}</select></label>`;
+      return `<label><span>${displayLabel}${requiredMark}</span><select name="${key}"${requiredAttr}>${placeholder}${options}</select></label>`;
     }
     const type = key.toLowerCase().includes("date") || key === "updatedAt" || key === "resolvedAt" ? "date" : "text";
     const placeholder = key === "owner" ? ' placeholder="请填写处理人姓名"' : "";
-    return `<label><span>${label}${requiredMark}</span><input name="${key}" type="${type}"${requiredAttr}${placeholder}></label>`;
+    const readOnly = review && key === "owner" ? " readonly" : "";
+    return `<label><span>${displayLabel}${requiredMark}</span><input name="${key}" type="${type}"${requiredAttr}${placeholder}${readOnly}></label>`;
   }).join("");
 }
 
 function setupForm() {
   buildRiskFormGrid(qs("#form-grid"));
-  buildRiskFormGrid(qs("#review-form-grid"));
+  buildRiskFormGrid(qs("#review-form-grid"), { review: true });
   resetRiskForm();
 }
 
@@ -418,6 +420,7 @@ function openReviewDialog(riskId) {
     }
   }
   form.elements.namedItem("updatedAt").value = new Date().toISOString().slice(0, 10);
+  form.elements.namedItem("owner").value = state.user.displayName || state.user.username;
   qs("#review-context").textContent = `${item.company || "需研判"} · ${item.route || "路段待研判"} · ${item.startDate || "日期待确认"}`;
   qs("#review-status").textContent = "红色星号字段填写完整后，记录才会进入隐患详情。";
   qs("#review-form-grid").scrollTop = 0;

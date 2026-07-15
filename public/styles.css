@@ -539,6 +539,12 @@ dialog::backdrop {
   width: 100%;
 }
 
+.form-grid input[readonly] {
+  background: #f2f4f7;
+  color: #344054;
+  cursor: not-allowed;
+}
+
 .review-context {
   margin-top: 6px;
   color: var(--muted);

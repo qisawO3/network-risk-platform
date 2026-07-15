@@ -466,6 +466,7 @@ async function handleApi(req, res, url) {
       return;
     }
     const item = Object.fromEntries(fields.map(([key]) => [key, String(payload[key] || "").trim()]));
+    item.owner = req.auth.user.displayName || req.auth.user.username;
     item.updatedAt = new Date().toISOString().slice(0, 10);
     try {
       const approved = riskRepository.approveRadar(
