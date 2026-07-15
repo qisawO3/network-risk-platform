@@ -9,6 +9,8 @@ const os = require("os");
 const { riskFields: fields } = require("./lib/risk-fields");
 const { RiskRepository } = require("./lib/risk-repository");
 const { resolveDatabasePath } = require("./lib/database-paths");
+const { interruptionFields } = require("./lib/interruption-fields");
+const { InterruptionRepository } = require("./lib/interruption-repository");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -22,6 +24,7 @@ const execFileAsync = promisify(execFile);
 const RUNTIME_DIR = path.join(ROOT, ".runtime");
 const RUNTIME_FILE = path.join(RUNTIME_DIR, "server.json");
 let riskRepository;
+let interruptionRepository;
 
 function writeRuntimeMarker(databasePath) {
   fsSync.mkdirSync(RUNTIME_DIR, { recursive: true });
@@ -112,10 +115,14 @@ function csvEscape(value) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function toCsv(items) {
-  const header = fields.map(([, label]) => label);
-  const rows = items.map((item) => fields.map(([key]) => csvEscape(item[key])).join(","));
+function toCsvWithFields(items, fieldDefinitions) {
+  const header = fieldDefinitions.map(([, label]) => label);
+  const rows = items.map((item) => fieldDefinitions.map(([key]) => csvEscape(item[key])).join(","));
   return `\uFEFF${header.join(",")}\n${rows.join("\n")}`;
+}
+
+function toCsv(items) {
+  return toCsvWithFields(items, fields);
 }
 
 function parseCsv(text) {
@@ -217,7 +224,9 @@ async function handleApi(req, res, url) {
       deepseekConfigured: Boolean(process.env.DEEPSEEK_API_KEY),
       deepseekModel: process.env.DEEPSEEK_MODEL || "deepseek-chat",
       database: "sqlite",
-      riskCount: riskRepository.count()
+      riskCount: riskRepository.count(),
+      interruptionMode: interruptionRepository.summary().mode,
+      interruptionEventCount: interruptionRepository.summary().totalEvents
     });
     return;
   }
@@ -325,13 +334,59 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/history") {
-    json(res, 200, {
-      items: [
-        { company: "静海", business: "重载业务区TOP30", interrupted: 3, lastDate: "2026-01-09" },
-        { company: "津南", business: "一干保护-离开工业园", interrupted: 2, lastDate: "2025-01-14" },
-        { company: "北辰", business: "重要集客专线", interrupted: 1, lastDate: "2026-01-12" }
-      ]
+    json(res, 200, interruptionRepository.summary(filtersFromSearchParams(url.searchParams)));
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/history/template") {
+    res.writeHead(200, {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": "attachment; filename=interruption-history-template.csv"
     });
+    res.end(toCsvWithFields([], interruptionFields));
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/history/import") {
+    const text = await readBody(req);
+    const rows = parseCsv(text);
+    const header = rows.shift() || [];
+    const labelToKey = new Map(interruptionFields.map(([key, label]) => [label, key]));
+    const requiredLabels = interruptionFields
+      .filter(([key]) => key !== "restoredAt")
+      .map(([, label]) => label);
+    const missingLabels = requiredLabels.filter((label) => !header.includes(label));
+    if (missingLabels.length) {
+      json(res, 400, { error: `导入文件缺少列：${missingLabels.join("、")}` });
+      return;
+    }
+    const events = rows.map((row) => {
+      const item = {};
+      header.forEach((label, index) => {
+        const key = labelToKey.get(label.trim());
+        if (key) item[key] = row[index] || "";
+      });
+      return item;
+    });
+    if (!events.length) {
+      json(res, 400, { error: "导入文件没有数据行。" });
+      return;
+    }
+    let fileName = "历史中断数据.csv";
+    try {
+      if (req.headers["x-file-name"]) fileName = decodeURIComponent(req.headers["x-file-name"]);
+    } catch {
+      fileName = "历史中断数据.csv";
+    }
+    try {
+      const result = interruptionRepository.importEvents(events, {
+        fileName,
+        dryRun: url.searchParams.get("dryRun") === "1"
+      });
+      json(res, 200, result);
+    } catch (error) {
+      json(res, 400, { error: error.message });
+    }
     return;
   }
 
@@ -370,6 +425,7 @@ loadDotEnv()
       databasePath,
       legacyJsonPath: LEGACY_DATA_FILE
     });
+    interruptionRepository = new InterruptionRepository({ databasePath });
     console.log(`SQLite database ready at ${databasePath} (${riskRepository.count()} risks)`);
     writeRuntimeMarker(databasePath);
     server.listen(PORT, HOST, () => {
@@ -387,6 +443,7 @@ loadDotEnv()
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     if (riskRepository) riskRepository.close();
+    if (interruptionRepository) interruptionRepository.close();
     removeRuntimeMarker();
     server.close(() => process.exit(0));
   });

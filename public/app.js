@@ -297,13 +297,57 @@ async function crawlRadar() {
 }
 
 async function showHistory() {
-  const response = await fetch("/api/history");
+  const params = formParams(qs("#detail-filters"));
+  const response = await fetch(`/api/history?${params}`);
   const data = await response.json();
+  const status = qs("#history-status");
+  const isDemo = data.mode === "demo";
+  status.className = `history-status ${isDemo ? "is-demo" : "is-real"}`;
+  status.textContent = isDemo
+    ? `当前展示系统演示数据，共 ${data.totalEvents} 次中断；导入真实数据后将自动替换展示。`
+    : `当前展示真实中断数据，共 ${data.totalEvents} 次中断。`;
+  const rows = data.items.map((item) => `
+    <tr>
+      <td>${escapeHtml(item.company)}</td>
+      <td>${escapeHtml(item.business)}</td>
+      <td>${escapeHtml(item.interrupted)}</td>
+      <td>${escapeHtml(item.lastDate)}</td>
+      <td>${escapeHtml(item.source)}</td>
+    </tr>
+  `).join("");
   qs("#history-table").innerHTML = `
-    <thead><tr><th>分公司</th><th>影响业务</th><th>中断次数</th><th>最近中断日期</th></tr></thead>
-    <tbody>${data.items.map((item) => `<tr><td>${item.company}</td><td>${item.business}</td><td>${item.interrupted}</td><td>${item.lastDate}</td></tr>`).join("")}</tbody>
+    <thead><tr><th>分公司</th><th>影响业务</th><th>中断次数</th><th>最近中断日期</th><th>数据来源</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5">当前筛选条件下暂无历史中断数据</td></tr>'}</tbody>
   `;
   qs("#history-dialog").showModal();
+}
+
+async function importHistoryCsv(file) {
+  if (!file) return;
+  const body = await file.text();
+  const headers = {
+    "content-type": "text/csv; charset=utf-8",
+    "x-file-name": encodeURIComponent(file.name)
+  };
+  const validationResponse = await fetch("/api/history/import?dryRun=1", {
+    method: "POST",
+    headers,
+    body
+  });
+  const validation = await validationResponse.json();
+  if (!validationResponse.ok) {
+    alert(`历史数据校验失败：${validation.error || "文件格式不正确"}`);
+    return;
+  }
+  if (!confirm(`已校验 ${validation.validated} 条中断事件，确认导入真实数据库？`)) return;
+  const response = await fetch("/api/history/import", { method: "POST", headers, body });
+  const result = await response.json();
+  if (!response.ok) {
+    alert(`历史数据导入失败：${result.error || "未知错误"}`);
+    return;
+  }
+  alert(`导入完成：新增 ${result.imported} 条，重复跳过 ${result.skipped} 条。`);
+  await showHistory();
 }
 
 async function reloadAll() {
@@ -327,6 +371,10 @@ function bindEvents() {
   });
   qs("#radar-import").addEventListener("change", (event) => importCsv(event.target.files[0]));
   qs("#detail-import").addEventListener("change", (event) => importCsv(event.target.files[0]));
+  qs("#history-import").addEventListener("change", async (event) => {
+    await importHistoryCsv(event.target.files[0]);
+    event.target.value = "";
+  });
 
   document.body.addEventListener("change", (event) => {
     const checkbox = event.target;
@@ -354,6 +402,7 @@ function bindEvents() {
       download(`/api/export?${formParams(form)}`);
     }
     if (action === "history") showHistory();
+    if (action === "history-template") download("/api/history/template");
     if (action === "close-history") qs("#history-dialog").close();
     if (action === "logout") showLogin();
     if (action === "crawl-radar") crawlRadar();

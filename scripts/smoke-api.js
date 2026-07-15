@@ -29,6 +29,23 @@ async function main() {
   assert(statusBefore.response.ok, "状态接口不可用");
   assert(statusBefore.body.database === "sqlite", "服务尚未切换到 SQLite");
   const countBefore = statusBefore.body.riskCount;
+  const interruptionCountBefore = statusBefore.body.interruptionEventCount;
+
+  const history = await request("/api/history");
+  assert(history.response.ok && Array.isArray(history.body.items), "历史中断查询接口失败");
+  assert(["demo", "real"].includes(history.body.mode), "历史中断数据状态无效");
+  const historyTemplate = await request("/api/history/template");
+  assert(historyTemplate.response.ok && historyTemplate.body.includes("事件编号"), "历史中断模板下载失败");
+  const historyCsv = [
+    "事件编号,分公司,影响业务,中断时间,恢复时间,数据来源",
+    `SMOKE-${Date.now()},城一,家客,2026-07-15 08:00:00,2026-07-15 09:00:00,接口测试`
+  ].join("\n");
+  const historyValidation = await request("/api/history/import?dryRun=1", {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8", "x-file-name": "smoke.csv" },
+    body: historyCsv
+  });
+  assert(historyValidation.response.ok && historyValidation.body.validated === 1, "历史中断导入校验失败");
 
   const invalid = await request("/api/risks", {
     method: "POST",
@@ -96,6 +113,7 @@ async function main() {
   createdIds.length = 0;
   const statusAfter = await request("/api/config/status");
   assert(statusAfter.body.riskCount === countBefore, "测试数据清理后记录数未恢复");
+  assert(statusAfter.body.interruptionEventCount === interruptionCountBefore, "历史中断校验不应写入数据库");
   console.log(`接口冒烟测试通过，数据库记录数保持 ${countBefore} 条。`);
 }
 
@@ -104,4 +122,3 @@ main().catch(async (error) => {
   console.error(error.message);
   process.exitCode = 1;
 });
-

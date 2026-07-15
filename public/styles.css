@@ -450,8 +450,36 @@ menu {
 }
 
 .history-table {
-  margin: 16px 20px 24px;
+  margin: 0 20px 24px;
   min-width: calc(100% - 40px);
+}
+
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+}
+
+.history-status {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.history-status.is-demo {
+  color: #b54708;
+}
+
+.history-status.is-real {
+  color: #067647;
+}
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 
 @media (max-width: 900px) {

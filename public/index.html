@@ -120,6 +120,13 @@
         <h2>历史中断次数明细</h2>
         <button class="icon-button" data-action="close-history" title="关闭">×</button>
       </div>
+      <div class="history-toolbar">
+        <div id="history-status" class="history-status"></div>
+        <div class="history-actions">
+          <button type="button" data-action="history-template">模板下载</button>
+          <label class="file-button">导入真实数据<input id="history-import" type="file" accept=".csv,text/csv"></label>
+        </div>
+      </div>
       <table id="history-table" class="history-table"></table>
     </dialog>
     </div>
