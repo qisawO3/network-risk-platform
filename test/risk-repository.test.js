@@ -45,6 +45,8 @@ test("首次启动迁移 JSON，并支持查询、新增和删除", () => {
   const repository = new RiskRepository({ databasePath, legacyJsonPath });
   assert.deepEqual(repository.migrationResult, { imported: 2, skipped: false });
   assert.equal(repository.count(), 2);
+  assert.equal(repository.list({ view: "detail" }).length, 2);
+  assert.equal(repository.list({ view: "radar" }).length, 0);
   assert.equal(repository.list({ company: "城二" }).length, 1);
   assert.equal(repository.list({ businessLevel: "接入层" })[0].id, "legacy-2");
 
@@ -61,7 +63,7 @@ test("首次启动迁移 JSON，并支持查询、新增和删除", () => {
   reopened.close();
 });
 
-test("雷达替换在事务中完成并保留人工记录", () => {
+test("雷达待确认与详情隔离，审核后联动且再次采集不会覆盖", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "risk-db-radar-test-"));
   const repository = new RiskRepository({
     databasePath: path.join(directory, "risk.db"),
@@ -77,7 +79,29 @@ test("雷达替换在事务中完成并保留人工记录", () => {
 
   assert.equal(repository.count(), 2);
   assert.equal(repository.list({ source: "分公司上报" })[0].id, "manual");
-  assert.equal(repository.list({ source: "天津市公安局交管通知公告" })[0].id, "new-radar");
+  assert.equal(repository.list({ view: "radar" })[0].id, "new-radar");
+  assert.equal(repository.list({ view: "detail" }).length, 1);
+
+  const approved = repository.approveRadar("new-radar", sampleRisk({
+    id: "new-radar",
+    source: "天津市公安局交管通知公告",
+    sourceUrl: "https://example.test/1",
+    owner: "审核员"
+  }), "Admin");
+  assert.equal(approved.workflowStage, "radar_approved");
+  assert.equal(approved.reviewedBy, "Admin");
+  assert.equal(repository.list({ view: "detail" }).length, 2);
+
+  const inserted = repository.replaceRadarSources(
+    ["隐患雷达", "天津市公安局交管通知公告"],
+    [
+      sampleRisk({ id: "duplicate", source: "天津市公安局交管通知公告", sourceUrl: "https://example.test/1" }),
+      sampleRisk({ id: "new-pending", source: "天津市公安局交管通知公告", sourceUrl: "https://example.test/2" })
+    ]
+  );
+  assert.equal(inserted.length, 1);
+  assert.equal(repository.getById("new-radar").owner, "审核员");
+  assert.equal(repository.list({ view: "radar" }).length, 2);
+  assert.equal(repository.list({ view: "detail" }).length, 2);
   repository.close();
 });
-
