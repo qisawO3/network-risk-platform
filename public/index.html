@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>传输管线隐患管理</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <section id="login-view" class="login-view">
+      <form id="login-form" class="login-box">
+        <div>
+          <p class="login-kicker">传输管线隐患管理</p>
+          <h1>网络资源风险管控平台</h1>
+        </div>
+        <label>用户角色
+          <select id="login-role" name="role">
+            <option value="admin">管理员</option>
+            <option value="maintainer">维护人员</option>
+          </select>
+        </label>
+        <label>账号
+          <input id="login-name" name="username" type="text" value="Admin" autocomplete="username">
+        </label>
+        <label>密码
+          <input name="password" type="password" value="admin" autocomplete="current-password">
+        </label>
+        <button type="submit">登录</button>
+      </form>
+    </section>
+
+    <div id="app-view" class="app-view" hidden>
+    <header class="topbar">
+      <div class="brand">网络资源风险管控平台</div>
+      <nav class="account">
+        <button class="text-button">登录日志</button>
+        <span>当前用户：<strong id="current-user">Admin</strong></span>
+        <button class="icon-button" title="下载">↓</button>
+        <button class="text-button" data-action="logout">退出</button>
+      </nav>
+    </header>
+
+    <main class="shell">
+      <nav class="module-tabs" aria-label="业务专题">
+        <button class="active">传输管线隐患</button>
+      </nav>
+
+      <section id="radar-panel" class="panel radar-panel">
+        <div class="section-title">
+          <h2>隐患雷达</h2>
+          <div class="actions">
+            <button data-action="crawl-radar">采集市政信息</button>
+            <button data-action="delete" data-table="radar">删除</button>
+            <button data-action="template">模板下载</button>
+            <label class="file-button">导入<input id="radar-import" type="file" accept=".csv"></label>
+            <button data-action="export" data-scope="radar">导出</button>
+          </div>
+        </div>
+        <div class="radar-body">
+          <form id="radar-filters" class="filters">
+            <label>分公司：<select name="company"></select></label>
+            <label>影响移动管线：<select name="mobilePipeImpact"></select></label>
+            <button type="submit">查询</button>
+          </form>
+          <div class="radar-note">隐患雷达来源于天津市政相关公告采集。当前已涉及字段为：事件发生地所属分公司、开始日期、信息来源、施工信息、具体路段、施工类型、处理人、更新时间；其他字段以红色标记为未涉及。</div>
+          <div id="radar-crawl-status" class="radar-crawl-status" hidden></div>
+          <div class="table-wrap">
+            <table id="radar-table"></table>
+          </div>
+        </div>
+        <div class="radar-loading" aria-live="polite" aria-label="DeepSeek 正在分析市政动态">
+          <div class="spinner"></div>
+          <strong>DeepSeek 正在全力分析中</strong>
+          <span>正在融合市政公告、道路信息与管线隐患特征</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-title">
+          <h2>隐患详情</h2>
+          <div class="actions">
+            <button data-action="add">新增</button>
+            <button data-action="delete" data-table="detail">删除</button>
+            <button data-action="template">模板下载</button>
+            <label class="file-button">导入<input id="detail-import" type="file" accept=".csv"></label>
+            <button data-action="export" data-scope="detail">导出</button>
+          </div>
+        </div>
+        <form id="detail-filters" class="filters detail-filters">
+          <label>分公司：<select name="company"></select></label>
+          <label>业务层级：<select name="businessLevel"></select></label>
+          <label>信息来源：<select name="source"></select></label>
+          <label>隐患消除情况：<select name="resolved"></select></label>
+          <label>管道修复任务：<input name="pipeTask" type="text"></label>
+          <button type="submit">查询</button>
+          <button type="button" data-action="history">历史中断次数明细查询</button>
+        </form>
+        <div class="table-wrap tall">
+          <table id="detail-table"></table>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="risk-dialog">
+      <form id="risk-form">
+        <div class="dialog-head">
+          <h2>新增隐患</h2>
+          <button type="button" class="icon-button" data-action="cancel-risk" title="关闭">×</button>
+        </div>
+        <div class="form-grid" id="form-grid"></div>
+        <menu>
+          <button type="button" data-action="cancel-risk">取消</button>
+          <button type="submit" id="save-risk">保存</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="history-dialog">
+      <div class="dialog-head">
+        <h2>历史中断次数明细</h2>
+        <button class="icon-button" data-action="close-history" title="关闭">×</button>
+      </div>
+      <table id="history-table" class="history-table"></table>
+    </dialog>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

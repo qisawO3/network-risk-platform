@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "migrate": "node --disable-warning=ExperimentalWarning scripts/migrate-data.js",
-    "test": "node --disable-warning=ExperimentalWarning --test"
+    "test": "node --disable-warning=ExperimentalWarning --test",
+    "test:api": "node --disable-warning=ExperimentalWarning scripts/smoke-api.js"
   },
   "engines": {
     "node": ">=22.5"

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "天津市公安局交管通知公告",
+    "url": "http://ga.tj.gov.cn/xxfb/tztg/jg1/",
+    "enabled": true,
+    "siteType": "tj-ga-traffic",
+    "maxItems": 25,
+    "maxRecords": 25,
+    "maxDetails": 8,
+    "recentDays": 5,
+    "pages": 1,
+    "note": "天津市公安局通知公告-交管栏目，采集施工、修路、排水、管线等交通组织调整公告。"
+  }
+]
