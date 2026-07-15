@@ -75,6 +75,17 @@ input {
   width: 100%;
 }
 
+.login-status {
+  min-height: 22px;
+  color: #b42318;
+  line-height: 1.45;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
 .topbar {
   height: 76px;
   display: flex;
@@ -251,6 +262,15 @@ button:hover,
   font-size: 24px;
 }
 
+.dialog-head .icon-button {
+  background: #f2f4f7;
+  color: #344054;
+}
+
+.dialog-head .icon-button:hover {
+  background: #e4e7ec;
+}
+
 .file-button input {
   display: none;
 }
@@ -373,6 +393,10 @@ tr:hover td {
   height: 18px;
 }
 
+.role-maintainer .check-cell {
+  display: none;
+}
+
 .status-high {
   color: #b42318;
   font-weight: 700;
@@ -475,11 +499,87 @@ menu {
   color: #067647;
 }
 
+.history-status.is-test {
+  color: #175cd3;
+}
+
 .history-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
+}
+
+#user-dialog {
+  width: min(1040px, calc(100vw - 48px));
+}
+
+.user-create-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr 170px 1fr auto;
+  align-items: end;
+  gap: 14px;
+  padding: 20px;
+  border-bottom: 1px solid var(--line);
+  background: #f8fafc;
+}
+
+.user-create-form label,
+.password-form-fields label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+}
+
+.user-create-form input,
+.user-create-form select,
+.password-form-fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-status {
+  min-height: 48px;
+  padding: 14px 20px 8px;
+  color: var(--muted);
+}
+
+.user-table-wrap {
+  max-height: 440px;
+  overflow: auto;
+  padding: 0 20px 20px;
+}
+
+.user-table {
+  width: 100%;
+}
+
+.danger-button {
+  border-color: #fecdca;
+  background: #fff;
+  color: #b42318;
+}
+
+.current-user-mark {
+  color: #067647;
+  font-weight: 700;
+}
+
+.password-dialog {
+  width: min(540px, calc(100vw - 48px));
+}
+
+.password-notice {
+  min-height: 48px;
+  padding: 16px 20px 0;
+  color: #b54708;
+  line-height: 1.5;
+}
+
+.password-form-fields {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px 22px;
 }
 
 @media (max-width: 900px) {
@@ -523,6 +623,19 @@ menu {
   }
 
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .account {
+    flex-wrap: wrap;
+  }
+
+  .history-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .user-create-form {
     grid-template-columns: 1fr;
   }
 }

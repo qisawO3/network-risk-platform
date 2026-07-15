@@ -25,7 +25,9 @@ function assertValidDatabase(databasePath) {
     if (integrity !== "ok") throw new Error(`数据库完整性检查失败：${integrity}`);
     return {
       riskCount: countTable(database, "risks"),
-      interruptionEventCount: countTable(database, "interruption_events")
+      interruptionEventCount: countTable(database, "interruption_events"),
+      userCount: countTable(database, "users"),
+      auditCount: countTable(database, "audit_logs")
     };
   } finally {
     database.close();
@@ -88,7 +90,7 @@ async function main() {
   fs.chmodSync(target, 0o600);
 
   console.log(`数据库恢复完成：${target}`);
-  console.log(`恢复后隐患记录：${restoredCounts.riskCount} 条；历史中断事件：${restoredCounts.interruptionEventCount} 条。`);
+  console.log(`恢复后隐患记录：${restoredCounts.riskCount} 条；历史中断事件：${restoredCounts.interruptionEventCount} 条；用户：${restoredCounts.userCount} 个；审计日志：${restoredCounts.auditCount} 条。`);
   if (safetyBackup) console.log(`恢复前安全备份：${safetyBackup}`);
 }
 

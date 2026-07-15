@@ -13,18 +13,13 @@
           <p class="login-kicker">传输管线隐患管理</p>
           <h1>网络资源风险管控平台</h1>
         </div>
-        <label>用户角色
-          <select id="login-role" name="role">
-            <option value="admin">管理员</option>
-            <option value="maintainer">维护人员</option>
-          </select>
-        </label>
         <label>账号
           <input id="login-name" name="username" type="text" value="Admin" autocomplete="username">
         </label>
         <label>密码
-          <input name="password" type="password" value="admin" autocomplete="current-password">
+          <input name="password" type="password" autocomplete="current-password" required>
         </label>
+        <div id="login-status" class="login-status" aria-live="polite"></div>
         <button type="submit">登录</button>
       </form>
     </section>
@@ -33,9 +28,9 @@
     <header class="topbar">
       <div class="brand">网络资源风险管控平台</div>
       <nav class="account">
-        <button class="text-button">登录日志</button>
+        <button class="text-button admin-only" data-action="users" hidden>用户管理</button>
+        <button class="text-button" data-action="change-password">修改密码</button>
         <span>当前用户：<strong id="current-user">Admin</strong></span>
-        <button class="icon-button" title="下载">↓</button>
         <button class="text-button" data-action="logout">退出</button>
       </nav>
     </header>
@@ -49,10 +44,10 @@
         <div class="section-title">
           <h2>隐患雷达</h2>
           <div class="actions">
-            <button data-action="crawl-radar">采集市政信息</button>
-            <button data-action="delete" data-table="radar">删除</button>
+            <button class="admin-only" data-action="crawl-radar" hidden>采集市政信息</button>
+            <button class="admin-only" data-action="delete" data-table="radar" hidden>删除</button>
             <button data-action="template">模板下载</button>
-            <label class="file-button">导入<input id="radar-import" type="file" accept=".csv"></label>
+            <label class="file-button admin-only" hidden>导入<input id="radar-import" type="file" accept=".csv"></label>
             <button data-action="export" data-scope="radar">导出</button>
           </div>
         </div>
@@ -80,9 +75,9 @@
           <h2>隐患详情</h2>
           <div class="actions">
             <button data-action="add">新增</button>
-            <button data-action="delete" data-table="detail">删除</button>
+            <button class="admin-only" data-action="delete" data-table="detail" hidden>删除</button>
             <button data-action="template">模板下载</button>
-            <label class="file-button">导入<input id="detail-import" type="file" accept=".csv"></label>
+            <label class="file-button admin-only" hidden>导入<input id="detail-import" type="file" accept=".csv"></label>
             <button data-action="export" data-scope="detail">导出</button>
           </div>
         </div>
@@ -124,10 +119,52 @@
         <div id="history-status" class="history-status"></div>
         <div class="history-actions">
           <button type="button" data-action="history-template">模板下载</button>
-          <label class="file-button">导入真实数据<input id="history-import" type="file" accept=".csv,text/csv"></label>
+          <label class="file-button admin-only" hidden>导入真实数据<input id="history-import" type="file" accept=".csv,text/csv"></label>
         </div>
       </div>
       <table id="history-table" class="history-table"></table>
+    </dialog>
+
+    <dialog id="user-dialog">
+      <div class="dialog-head">
+        <h2>用户管理</h2>
+        <button class="icon-button" data-action="close-users" title="关闭">×</button>
+      </div>
+      <form id="user-form" class="user-create-form">
+        <label>账号<input name="username" required autocomplete="off" placeholder="字母、数字、点、下划线或短横线"></label>
+        <label>姓名<input name="displayName" required autocomplete="off"></label>
+        <label>角色
+          <select name="role" required>
+            <option value="maintainer">维护人员</option>
+            <option value="admin">管理员</option>
+          </select>
+        </label>
+        <label>临时密码<input name="password" type="password" required autocomplete="new-password"></label>
+        <button type="submit">创建用户</button>
+      </form>
+      <div id="user-status" class="user-status"></div>
+      <div class="user-table-wrap">
+        <table id="user-table" class="user-table"></table>
+      </div>
+    </dialog>
+
+    <dialog id="password-dialog" class="password-dialog">
+      <form id="password-form">
+        <div class="dialog-head">
+          <h2>修改密码</h2>
+          <button type="button" id="password-close" class="icon-button" data-action="close-password" title="关闭">×</button>
+        </div>
+        <div id="password-notice" class="password-notice"></div>
+        <div class="password-form-fields">
+          <label>当前密码<input name="currentPassword" type="password" required autocomplete="current-password"></label>
+          <label>新密码<input name="newPassword" type="password" required autocomplete="new-password"></label>
+          <label>确认新密码<input name="confirmPassword" type="password" required autocomplete="new-password"></label>
+        </div>
+        <menu>
+          <button type="button" id="password-cancel" data-action="close-password">取消</button>
+          <button type="submit">确认修改</button>
+        </menu>
+      </form>
     </dialog>
     </div>
 

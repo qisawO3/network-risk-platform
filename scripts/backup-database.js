@@ -40,10 +40,12 @@ async function main() {
   const integrity = snapshot.prepare("PRAGMA integrity_check").get().integrity_check;
   const riskCount = countTable(snapshot, "risks");
   const interruptionEventCount = countTable(snapshot, "interruption_events");
+  const userCount = countTable(snapshot, "users");
+  const auditCount = countTable(snapshot, "audit_logs");
   snapshot.close();
   if (integrity !== "ok") throw new Error(`备份完整性检查失败：${integrity}`);
   console.log(`数据库备份完成：${destination}`);
-  console.log(`完整性检查：通过；隐患记录：${riskCount} 条；历史中断事件：${interruptionEventCount} 条。`);
+  console.log(`完整性检查：通过；隐患记录：${riskCount} 条；历史中断事件：${interruptionEventCount} 条；用户：${userCount} 个；审计日志：${auditCount} 条。`);
 }
 
 main().catch((error) => {

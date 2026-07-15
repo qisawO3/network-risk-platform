@@ -58,7 +58,8 @@ const fieldLabels = Object.fromEntries(columns);
 const state = {
   radar: [],
   detail: [],
-  user: { name: "Admin", role: "admin" },
+  user: null,
+  csrfToken: "",
   selected: { radar: new Set(), detail: new Set() }
 };
 
@@ -79,6 +80,24 @@ function qs(selector) {
   return document.querySelector(selector);
 }
 
+async function apiFetch(url, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = { ...(options.headers || {}) };
+  if (state.csrfToken && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    headers["x-csrf-token"] = state.csrfToken;
+  }
+  return fetch(url, { ...options, method, headers });
+}
+
+async function readResponse(response) {
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    showLogin("登录已失效，请重新登录。");
+  }
+  if (data.code === "PASSWORD_CHANGE_REQUIRED") openPasswordDialog(true);
+  return data;
+}
+
 function download(url) {
   window.location.href = url;
 }
@@ -95,8 +114,9 @@ function formParams(form) {
 async function fetchRisks(scope) {
   const form = scope === "radar" ? qs("#radar-filters") : qs("#detail-filters");
   const params = formParams(form);
-  const response = await fetch(`/api/risks?${params}`);
-  const data = await response.json();
+  const response = await apiFetch(`/api/risks?${params}`);
+  const data = await readResponse(response);
+  if (!response.ok) return;
   state[scope] = scope === "radar"
     ? data.items.filter((item) => item.source === "隐患雷达" || item.source === "天津市公安局交管通知公告")
     : data.items;
@@ -196,23 +216,113 @@ function cancelRisk() {
 function showApp() {
   qs("#login-view").hidden = true;
   qs("#app-view").hidden = false;
-  qs("#current-user").textContent = state.user.name || "Admin";
+  const roleLabel = state.user.role === "admin" ? "管理员" : "维护人员";
+  qs("#current-user").textContent = `${state.user.displayName}（${roleLabel}）`;
+  qs("#app-view").classList.toggle("role-maintainer", state.user.role === "maintainer");
+  document.querySelectorAll(".admin-only").forEach((element) => {
+    element.hidden = state.user.role !== "admin";
+  });
 }
 
-function showLogin() {
+function showLogin(message = "") {
+  state.user = null;
+  state.csrfToken = "";
   qs("#app-view").hidden = true;
   qs("#login-view").hidden = false;
+  qs("#login-status").textContent = message;
 }
 
-function handleLogin(event) {
+async function handleLogin(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const data = new FormData(form);
-  state.user = {
-    name: String(data.get("username") || "Admin").trim() || "Admin",
-    role: String(data.get("role") || "admin")
-  };
+  const submit = form.querySelector("button[type='submit']");
+  submit.disabled = true;
+  qs("#login-status").textContent = "正在验证账号...";
+  const response = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      username: String(data.get("username") || "").trim(),
+      password: String(data.get("password") || "")
+    })
+  });
+  const result = await response.json().catch(() => ({}));
+  submit.disabled = false;
+  if (!response.ok) {
+    qs("#login-status").textContent = result.error || "登录失败";
+    return;
+  }
+  state.user = result.user;
+  state.csrfToken = result.csrfToken;
+  qs("#login-status").textContent = "";
   showApp();
+  if (state.user.mustChangePassword) openPasswordDialog(true);
+  else await reloadAll();
+}
+
+async function restoreSession() {
+  const response = await fetch("/api/auth/me");
+  if (!response.ok) {
+    showLogin();
+    return;
+  }
+  const result = await response.json();
+  state.user = result.user;
+  state.csrfToken = result.csrfToken;
+  showApp();
+  if (state.user.mustChangePassword) openPasswordDialog(true);
+  else await reloadAll();
+}
+
+function openPasswordDialog(forced = false) {
+  const dialog = qs("#password-dialog");
+  dialog.dataset.forced = forced ? "true" : "false";
+  qs("#password-close").hidden = forced;
+  qs("#password-cancel").hidden = forced;
+  qs("#password-notice").textContent = forced
+    ? "首次登录必须修改临时密码后才能进入系统。"
+    : "新密码至少 10 位，并包含字母、数字、特殊字符中的至少三类。";
+  qs("#password-form").reset();
+  if (!dialog.open) dialog.showModal();
+}
+
+function closePasswordDialog() {
+  const dialog = qs("#password-dialog");
+  if (dialog.dataset.forced === "true") return;
+  dialog.close();
+}
+
+async function changePassword(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  if (payload.newPassword !== payload.confirmPassword) {
+    qs("#password-notice").textContent = "两次输入的新密码不一致。";
+    return;
+  }
+  const response = await apiFetch("/api/auth/change-password", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ currentPassword: payload.currentPassword, newPassword: payload.newPassword })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    qs("#password-notice").textContent = result.error || "密码修改失败。";
+    return;
+  }
+  state.user = result.user;
+  state.csrfToken = result.csrfToken;
+  qs("#password-dialog").dataset.forced = "false";
+  qs("#password-dialog").close();
+  showApp();
+  await reloadAll();
+  alert("密码修改成功，其他登录会话已失效。");
+}
+
+async function logout() {
+  await apiFetch("/api/auth/logout", { method: "POST" });
+  showLogin("已安全退出。");
 }
 
 async function addRisk(event) {
@@ -220,13 +330,13 @@ async function addRisk(event) {
   const form = qs("#risk-form");
   if (!form.reportValidity()) return;
   const payload = Object.fromEntries(new FormData(form).entries());
-  const response = await fetch("/api/risks", {
+  const response = await apiFetch("/api/risks", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
   });
   if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
+    const data = await readResponse(response);
     alert(data.error || "保存失败");
     return;
   }
@@ -242,7 +352,7 @@ async function deleteSelected(scope) {
     return;
   }
   if (!confirm(`确认删除 ${ids.length} 条记录？`)) return;
-  const response = await fetch("/api/risks", {
+  const response = await apiFetch("/api/risks", {
     method: "DELETE",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ids })
@@ -258,12 +368,16 @@ async function deleteSelected(scope) {
 async function importCsv(file) {
   if (!file) return;
   const text = await file.text();
-  const response = await fetch("/api/import", {
+  const response = await apiFetch("/api/import", {
     method: "POST",
     headers: { "content-type": "text/csv; charset=utf-8" },
     body: text
   });
-  const data = await response.json();
+  const data = await readResponse(response);
+  if (!response.ok) {
+    alert(data.error || "导入失败");
+    return;
+  }
   alert(`导入完成：${data.imported} 条`);
   await reloadAll();
 }
@@ -276,8 +390,8 @@ async function crawlRadar() {
   status.className = "radar-crawl-status";
   status.textContent = "DeepSeek 正在全力分析市政动态，请稍候...";
   try {
-    const response = await fetch("/api/radar/crawl", { method: "POST" });
-    const data = await response.json();
+    const response = await apiFetch("/api/radar/crawl", { method: "POST" });
+    const data = await readResponse(response);
     if (!response.ok) {
       status.className = "radar-crawl-status status-error";
       status.textContent = data.error || "采集失败";
@@ -298,14 +412,18 @@ async function crawlRadar() {
 
 async function showHistory() {
   const params = formParams(qs("#detail-filters"));
-  const response = await fetch(`/api/history?${params}`);
-  const data = await response.json();
+  const response = await apiFetch(`/api/history?${params}`);
+  const data = await readResponse(response);
+  if (!response.ok) return;
   const status = qs("#history-status");
   const isDemo = data.mode === "demo";
-  status.className = `history-status ${isDemo ? "is-demo" : "is-real"}`;
+  const isTest = data.mode === "test";
+  status.className = `history-status ${isDemo ? "is-demo" : (isTest ? "is-test" : "is-real")}`;
   status.textContent = isDemo
-    ? `当前展示系统演示数据，共 ${data.totalEvents} 次中断；导入真实数据后将自动替换展示。`
-    : `当前展示真实中断数据，共 ${data.totalEvents} 次中断。`;
+    ? `当前展示系统演示数据，共 ${data.totalEvents} 次中断；测试或真实数据会自动优先展示。`
+    : (isTest
+      ? `当前展示功能测试数据，共 ${data.totalEvents} 次中断；导入真实数据后将自动替换展示。`
+      : `当前展示真实中断数据，共 ${data.totalEvents} 次中断。`);
   const rows = data.items.map((item) => `
     <tr>
       <td>${escapeHtml(item.company)}</td>
@@ -329,19 +447,19 @@ async function importHistoryCsv(file) {
     "content-type": "text/csv; charset=utf-8",
     "x-file-name": encodeURIComponent(file.name)
   };
-  const validationResponse = await fetch("/api/history/import?dryRun=1", {
+  const validationResponse = await apiFetch("/api/history/import?dryRun=1", {
     method: "POST",
     headers,
     body
   });
-  const validation = await validationResponse.json();
+  const validation = await readResponse(validationResponse);
   if (!validationResponse.ok) {
     alert(`历史数据校验失败：${validation.error || "文件格式不正确"}`);
     return;
   }
   if (!confirm(`已校验 ${validation.validated} 条中断事件，确认导入真实数据库？`)) return;
-  const response = await fetch("/api/history/import", { method: "POST", headers, body });
-  const result = await response.json();
+  const response = await apiFetch("/api/history/import", { method: "POST", headers, body });
+  const result = await readResponse(response);
   if (!response.ok) {
     alert(`历史数据导入失败：${result.error || "未知错误"}`);
     return;
@@ -350,12 +468,98 @@ async function importHistoryCsv(file) {
   await showHistory();
 }
 
+function renderUsers(items) {
+  const rows = items.map((user) => {
+    const isCurrent = user.id === state.user.id;
+    const role = user.role === "admin" ? "管理员" : "维护人员";
+    const passwordState = user.mustChangePassword ? "首次登录待改密" : "正常";
+    const action = isCurrent
+      ? '<span class="current-user-mark">当前用户</span>'
+      : `<button type="button" class="danger-button" data-action="delete-user" data-user-id="${escapeHtml(user.id)}" data-user-name="${escapeHtml(user.username)}">删除</button>`;
+    return `
+      <tr>
+        <td>${escapeHtml(user.username)}</td>
+        <td>${escapeHtml(user.displayName)}</td>
+        <td>${role}</td>
+        <td>${passwordState}</td>
+        <td>${escapeHtml(String(user.createdAt || "").slice(0, 10))}</td>
+        <td>${action}</td>
+      </tr>
+    `;
+  }).join("");
+  qs("#user-table").innerHTML = `
+    <thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>账号状态</th><th>创建日期</th><th>操作</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6">暂无用户</td></tr>'}</tbody>
+  `;
+}
+
+async function loadUsers() {
+  const response = await apiFetch("/api/users");
+  const data = await readResponse(response);
+  if (!response.ok) {
+    qs("#user-status").textContent = data.error || "用户列表加载失败。";
+    return;
+  }
+  renderUsers(data.items || []);
+  qs("#user-status").textContent = `共 ${data.items.length} 个有效账号`;
+}
+
+async function showUsers() {
+  const dialog = qs("#user-dialog");
+  qs("#user-form").reset();
+  qs("#user-status").textContent = "正在加载用户...";
+  if (!dialog.open) dialog.showModal();
+  await loadUsers();
+}
+
+async function createUser(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector("button[type='submit']");
+  submit.disabled = true;
+  qs("#user-status").textContent = "正在创建账号...";
+  const response = await apiFetch("/api/users", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(Object.fromEntries(new FormData(form).entries()))
+  });
+  const data = await readResponse(response);
+  submit.disabled = false;
+  if (!response.ok) {
+    qs("#user-status").textContent = data.error || "用户创建失败。";
+    return;
+  }
+  form.reset();
+  qs("#user-status").textContent = `账号 ${data.item.username} 已创建，首次登录时必须修改临时密码。`;
+  await loadUsers();
+}
+
+async function deleteUser(button) {
+  const username = button.dataset.userName;
+  if (!confirm(`确认删除账号 ${username}？该账号的所有登录会话将立即失效。`)) return;
+  button.disabled = true;
+  const response = await apiFetch(`/api/users/${encodeURIComponent(button.dataset.userId)}`, { method: "DELETE" });
+  const data = await readResponse(response);
+  if (!response.ok) {
+    button.disabled = false;
+    qs("#user-status").textContent = data.error || "用户删除失败。";
+    return;
+  }
+  qs("#user-status").textContent = `账号 ${data.item.username} 已删除。`;
+  await loadUsers();
+}
+
 async function reloadAll() {
   await Promise.all([fetchRisks("radar"), fetchRisks("detail")]);
 }
 
 function bindEvents() {
   qs("#login-form").addEventListener("submit", handleLogin);
+  qs("#user-form").addEventListener("submit", createUser);
+  qs("#password-form").addEventListener("submit", changePassword);
+  qs("#password-dialog").addEventListener("cancel", (event) => {
+    if (event.currentTarget.dataset.forced === "true") event.preventDefault();
+  });
   qs("#radar-filters").addEventListener("submit", (event) => {
     event.preventDefault();
     fetchRisks("radar");
@@ -404,7 +608,12 @@ function bindEvents() {
     if (action === "history") showHistory();
     if (action === "history-template") download("/api/history/template");
     if (action === "close-history") qs("#history-dialog").close();
-    if (action === "logout") showLogin();
+    if (action === "users") showUsers();
+    if (action === "close-users") qs("#user-dialog").close();
+    if (action === "delete-user") deleteUser(button);
+    if (action === "change-password") openPasswordDialog(false);
+    if (action === "close-password") closePasswordDialog();
+    if (action === "logout") logout();
     if (action === "crawl-radar") crawlRadar();
   });
 }
@@ -412,4 +621,4 @@ function bindEvents() {
 setupFilters();
 setupForm();
 bindEvents();
-reloadAll();
+restoreSession();
