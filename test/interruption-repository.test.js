@@ -64,6 +64,18 @@ test("真实数据导入后隐藏演示数据，并按来源事件编号去重",
   repository.close();
 });
 
+test("测试数据优先于演示数据，真实数据优先于测试数据", () => {
+  const repository = createRepository();
+  repository.importEvents([realEvent({ source: "功能测试数据" })], { dataKind: "test" });
+  assert.equal(repository.summary().mode, "test");
+  assert.equal(repository.summary().totalEvents, 1);
+
+  repository.importEvents([realEvent({ externalId: "REAL-001", source: "综合网管" })]);
+  assert.equal(repository.summary().mode, "real");
+  assert.equal(repository.summary().totalEvents, 1);
+  repository.close();
+});
+
 test("无效日期或恢复时间早于中断时间时整批拒绝", () => {
   const repository = createRepository();
   assert.throws(
