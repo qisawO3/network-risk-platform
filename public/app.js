@@ -81,6 +81,41 @@ function qs(selector) {
   return document.querySelector(selector);
 }
 
+const passwordIcons = {
+  show: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.1 12a10.9 10.9 0 0 1 19.8 0 10.9 10.9 0 0 1-19.8 0Z"></path><circle cx="12" cy="12" r="3"></circle></svg>`,
+  hide: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 2 20 20"></path><path d="M6.7 6.7A10.8 10.8 0 0 0 2.1 12a10.9 10.9 0 0 0 15.2 5.3"></path><path d="M10.7 10.7a2 2 0 0 0 2.6 2.6"></path><path d="M9.9 4.2A10.8 10.8 0 0 1 21.9 12a10.7 10.7 0 0 1-2.2 3.2"></path></svg>`
+};
+
+function setPasswordVisibility(input, button, visible) {
+  input.type = visible ? "text" : "password";
+  button.dataset.visible = visible ? "true" : "false";
+  button.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+  button.title = visible ? "隐藏密码" : "显示密码";
+  button.innerHTML = visible ? passwordIcons.hide : passwordIcons.show;
+}
+
+function setupPasswordToggles() {
+  document.querySelectorAll('input[type="password"]').forEach((input) => {
+    if (input.parentElement.classList.contains("password-input-wrap")) return;
+    const wrapper = document.createElement("span");
+    wrapper.className = "password-input-wrap";
+    input.parentNode.insertBefore(wrapper, input);
+    wrapper.appendChild(input);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "password-toggle";
+    wrapper.appendChild(button);
+    setPasswordVisibility(input, button, false);
+    button.addEventListener("click", () => {
+      setPasswordVisibility(input, button, button.dataset.visible !== "true");
+      input.focus();
+    });
+    input.form?.addEventListener("reset", () => {
+      setTimeout(() => setPasswordVisibility(input, button, false), 0);
+    });
+  });
+}
+
 async function apiFetch(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const headers = { ...(options.headers || {}) };
@@ -704,5 +739,6 @@ function bindEvents() {
 
 setupFilters();
 setupForm();
+setupPasswordToggles();
 bindEvents();
 restoreSession();
