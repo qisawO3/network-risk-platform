@@ -7,6 +7,7 @@ const { riskFields } = require("../lib/risk-fields");
 const root = path.join(__dirname, "..");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "network-risk-api-"));
 const databasePath = path.join(directory, "integration.db");
+const legacyDataPath = path.join(directory, "risks.json");
 const port = 32000 + (process.pid % 1000);
 const baseUrl = `http://127.0.0.1:${port}`;
 const initialPassword = "Admin@Integration1";
@@ -48,6 +49,7 @@ async function startServer() {
       HOST: "127.0.0.1",
       PORT: String(port),
       DATABASE_PATH: databasePath,
+      LEGACY_DATA_FILE: legacyDataPath,
       INITIAL_ADMIN_PASSWORD: initialPassword,
       COOKIE_SECURE: "0"
     },
@@ -93,6 +95,18 @@ async function loginAndChangePassword(client, username, currentPassword, newPass
 }
 
 async function main() {
+  fs.writeFileSync(legacyDataPath, JSON.stringify([{
+    id: "smoke-radar-pending",
+    company: "城一",
+    startDate: "2026-07-15",
+    source: "天津市公安局交管通知公告",
+    constructionInfo: "接口测试雷达待审核记录",
+    route: "南京路测试路段",
+    constructionType: "市政施工",
+    owner: "待确认",
+    updatedAt: "2026-07-15",
+    workflowStage: "radar_pending"
+  }]));
   await startServer();
   const anonymous = createClient();
   const anonymousRisks = await anonymous.request("/api/risks");
