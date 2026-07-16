@@ -18,7 +18,7 @@
 ### 全新安装
 
 ```bash
-git clone <仓库地址> network-risk-platform
+git clone https://github.com/qisawO3/network-risk-platform.git network-risk-platform
 cd network-risk-platform
 cp .env.example .env
 chmod 600 .env
