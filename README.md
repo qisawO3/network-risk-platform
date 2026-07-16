@@ -1,5 +1,44 @@
 # 网络资源风险管控平台
 
+面向局域网部署的传输管线隐患管理系统，包含市政公告采集、DeepSeek 辅助分类、隐患雷达人工审核、隐患详情、历史中断统计、用户权限和 SQLite 数据库备份恢复。
+
+## 快速开始
+
+### 运行环境
+
+- macOS 或 Linux。
+- Node.js 24 或更高版本。
+- Python 3.10 或更高版本。
+- 可用的 3000 端口；也可以通过 `PORT` 环境变量修改。
+- 采集功能需要能访问天津市公安局交管通知公告网站。
+- DeepSeek API Key 可选；不配置时使用规则解析结果。
+
+项目没有 npm 第三方依赖，Python 爬虫也只使用标准库，因此克隆后不需要执行 `npm install` 或 `pip install`。
+
+### 全新安装
+
+```bash
+git clone <仓库地址> network-risk-platform
+cd network-risk-platform
+cp .env.example .env
+chmod 600 .env
+```
+
+首次启动前编辑 `.env`，至少把 `INITIAL_ADMIN_PASSWORD` 改成独立强密码。需要 DeepSeek 分类时，再填写 `DEEPSEEK_API_KEY`。
+
+```bash
+npm start
+```
+
+启动后访问：
+
+- 本机：`http://127.0.0.1:3000`
+- 局域网：终端启动日志显示的 `http://局域网IP:3000`
+
+首次数据库为空时会创建 `Admin` 账号，密码为 `.env` 中的 `INITIAL_ADMIN_PASSWORD`，登录后必须立即修改密码。
+
+完整安装、配置、数据迁移和服务器部署说明见 [部署与运行指南](./docs/部署与运行指南.md)。
+
 ## 交接入口
 
 - [项目交接手册](./docs/项目交接手册.md)
@@ -8,12 +47,10 @@
 - [技术方案](./docs/技术方案.md)
 - [分阶段交付记录](./docs/分阶段交付记录.md)
 
-## 启动
-
-运行环境要求 Node.js 24 或更高版本、Python 3。
+## 日常启动
 
 ```bash
-cd "/Users/dongdong/Documents/New project/network-risk-platform"
+cd network-risk-platform
 npm start
 ```
 
@@ -25,7 +62,7 @@ npm start
 
 ```text
 账号：Admin
-临时密码：Admin@2026!
+临时密码：取自 .env 的 INITIAL_ADMIN_PASSWORD
 ```
 
 首次登录必须修改临时密码。Admin 登录后可在顶部“用户管理”中创建或删除管理员、维护人员，并记录电话号码和工作单位；新用户同样必须在首次登录时修改临时密码。
@@ -36,7 +73,7 @@ npm start
 - 维护人员：查询、导出、新增隐患和修改本人密码；不能管理用户、采集、删除或批量导入。
 - 系统不允许删除当前登录用户，也不允许删除最后一个有效管理员。
 
-可在首次启动前用 `.env` 的 `INITIAL_ADMIN_PASSWORD` 修改初始临时密码。数据库已有用户后，该配置不会重置现有密码。
+必须在首次启动前用 `.env` 的 `INITIAL_ADMIN_PASSWORD` 设置独立强密码。数据库已有用户后，该配置不会重置现有密码。
 
 ## 数据库
 
@@ -110,6 +147,8 @@ npm run db:restore -- backups/network-risk-时间.db
 4. 将备份文件恢复为服务器的 `data/network-risk.db`。
 5. 配置服务器 `.env`，执行 `HOST=0.0.0.0 PORT=3000 npm start`。
 6. 放通服务器 3000 端口，局域网终端使用服务器 IP 访问。
+
+生产部署建议让 Node 只监听 `127.0.0.1`，由 Nginx/Caddy 提供 HTTPS；具体配置见 [部署与运行指南](./docs/部署与运行指南.md)。
 
 ## 验证
 
