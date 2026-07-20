@@ -73,6 +73,41 @@ test("会话仅保存令牌摘要，改密后旧会话和旧密码失效", () =>
   repository.close();
 });
 
+test("本机恢复可重置密码、撤销会话并要求再次改密", () => {
+  const repository = createRepository();
+  const admin = repository.verifyCredentials("Admin", "Admin@Test2026");
+  const session = repository.createSession(admin.id);
+
+  assert.throws(() => repository.resetPassword("missing", "Recovery@Test2026"), /不存在或已停用/);
+  assert.throws(() => repository.resetPassword("Admin", "weak"), /密码至少 10 位/);
+  assert.equal(repository.getSession(session.token).user.username, "Admin");
+
+  const reset = repository.resetPassword("Admin", "Recovery@Test2026");
+  assert.equal(reset.mustChangePassword, true);
+  assert.equal(repository.verifyCredentials("Admin", "Admin@Test2026"), null);
+  assert.equal(repository.verifyCredentials("Admin", "Recovery@Test2026").username, "Admin");
+  assert.equal(repository.getSession(session.token), null);
+  const audit = repository.database.prepare("SELECT action, username FROM audit_logs WHERE action = 'password.reset'").get();
+  assert.equal(audit.action, "password.reset");
+  assert.equal(audit.username, "local-recovery");
+  repository.close();
+});
+
+test("本机恢复不会在空数据库中自动创建管理员", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "network-risk-auth-recovery-"));
+  const databasePath = path.join(directory, "recovery.db");
+  const riskRepository = new RiskRepository({ databasePath });
+  riskRepository.close();
+  const repository = new AuthRepository({
+    databasePath,
+    seedInitialAdmin: false
+  });
+  assert.equal(repository.listUsers().length, 0);
+  assert.throws(() => repository.resetPassword("Admin", "Recovery@Test2026"), /不存在或已停用/);
+  assert.equal(repository.listUsers().length, 0);
+  repository.close();
+});
+
 test("不能删除自己或最后一个管理员，用户操作写入审计日志", () => {
   const repository = createRepository();
   const admin = repository.verifyCredentials("Admin", "Admin@Test2026");
