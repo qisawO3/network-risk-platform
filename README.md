@@ -6,7 +6,7 @@
 
 ### 运行环境
 
-- macOS 或 Linux。
+- Windows 10/11、macOS 或 Linux。
 - Node.js 24 或更高版本。
 - Python 3.10 或更高版本。
 - 可用的 3000 端口；也可以通过 `PORT` 环境变量修改。
@@ -17,6 +17,8 @@
 
 ### 全新安装
 
+macOS/Linux：
+
 ```bash
 git clone https://github.com/qisawO3/network-risk-platform.git network-risk-platform
 cd network-risk-platform
@@ -24,7 +26,21 @@ cp .env.example .env
 chmod 600 .env
 ```
 
+Windows PowerShell：
+
+```powershell
+git clone https://github.com/qisawO3/network-risk-platform.git network-risk-platform
+Set-Location network-risk-platform
+Copy-Item .env.example .env
+```
+
 首次启动前编辑 `.env`，至少把 `INITIAL_ADMIN_PASSWORD` 改成独立强密码。需要 DeepSeek 分类时，再填写 `DEEPSEEK_API_KEY`。
+
+爬虫会自动选择可用的 Python 3.10+。Windows 依次尝试 `py -3`、`python`、`python3`；只有自动探测失败时，才需要在 `.env` 中指定实际解释器：
+
+```text
+PYTHON_EXECUTABLE=C:\Users\用户名\AppData\Local\Programs\Python\Python313\python.exe
+```
 
 ```bash
 npm start

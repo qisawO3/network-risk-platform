@@ -12,6 +12,7 @@ const { resolveDatabasePath } = require("./lib/database-paths");
 const { interruptionFields } = require("./lib/interruption-fields");
 const { InterruptionRepository } = require("./lib/interruption-repository");
 const { AuthRepository } = require("./lib/auth-repository");
+const { resolvePythonRuntime } = require("./lib/python-runtime");
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -27,6 +28,7 @@ const RUNTIME_FILE = path.join(RUNTIME_DIR, PORT === 3000 ? "server.json" : `ser
 let riskRepository;
 let interruptionRepository;
 let authRepository;
+let pythonRuntimePromise;
 const loginAttempts = new Map();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5;
@@ -286,7 +288,15 @@ function normalizeRadarItem(raw) {
 
 async function runRadarCrawler() {
   try {
-    const { stdout, stderr } = await execFileAsync("python3", [
+    if (!pythonRuntimePromise) {
+      pythonRuntimePromise = resolvePythonRuntime().catch((error) => {
+        pythonRuntimePromise = null;
+        throw error;
+      });
+    }
+    const pythonRuntime = await pythonRuntimePromise;
+    const { stdout, stderr } = await execFileAsync(pythonRuntime.executable, [
+      ...pythonRuntime.prefixArgs,
       RADAR_CRAWLER_SCRIPT,
       "--sources",
       RADAR_SOURCES_FILE,
@@ -297,7 +307,8 @@ async function runRadarCrawler() {
     ], {
       cwd: ROOT,
       maxBuffer: 1024 * 1024 * 5,
-      timeout: 240000
+      timeout: 240000,
+      windowsHide: true
     });
     if (stderr.trim()) {
       console.warn(stderr.trim());
