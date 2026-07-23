@@ -68,7 +68,7 @@ const optionSets = {
   company: ["全部", "城一", "城二", "城三", "滨海新区", "北辰", "东丽", "西青", "武清", "宁河", "静海", "宝坻", "津南", "蓟州", "需研判"],
   mobilePipeImpact: ["全部", "待确认", "是", "否"],
   businessLevel: ["全部", "家客", "接入层", "骨干光缆"],
-  source: ["全部", "天津市公安局交管通知公告", "隐患雷达", "分公司上报", "客响中心上报"],
+  source: ["全部", "天津交通广播实时路况", "天津市公安局交管通知公告", "隐患雷达", "分公司上报", "客响中心上报"],
   resolved: ["全部", "未消除", "已消除"],
   riskLevel: ["无", "低", "中", "高"],
   constructionType: ["市政施工", "排水施工", "管线施工", "道路养护", "水利施工", "修复", "雨污分流"],
@@ -511,11 +511,14 @@ async function crawlRadar() {
     await reloadAll();
     const isOnline = data.mode === "online";
     const modeText = isOnline ? "在线采集" : "实时采集失败";
-    const windowText = data.window ? `；公告发布时间范围：${escapeHtml(data.window)}` : "";
-    const errorText = data.errors && data.errors.length ? `；在线访问提示：${escapeHtml(data.errors[0].error)}` : "";
+    const windowText = data.window ? `；路况发布时间范围：${escapeHtml(data.window)}` : "";
+    const dedupeText = data.deduplicated ? `，跨来源去重 ${data.deduplicated} 条` : "";
+    const errorText = data.errors && data.errors.length
+      ? `；在线访问提示：${data.errors.slice(0, 2).map((item) => `${escapeHtml(item.source || "未知来源")}：${escapeHtml(item.error || "访问失败")}`).join("；")}`
+      : "";
     const llmText = data.llmMessage ? `；智能增强：${escapeHtml(data.llmMessage)}` : "";
     status.className = isOnline ? "radar-crawl-status status-success" : "radar-crawl-status status-warning";
-    status.innerHTML = `<strong>${modeText}</strong> 来源：${escapeHtml(data.source || "天津市公安局交管通知公告")}；最近 ${data.recentDays || 5} 天公告；实时整理 ${data.scanned} 条，新增 ${data.imported} 条${windowText}。${escapeHtml(data.message || "")}${llmText}${errorText}`;
+    status.innerHTML = `<strong>${modeText}</strong> 来源：${escapeHtml(data.source || "实时交通信息")}；最近 ${data.recentDays || 5} 天信息；实时整理 ${data.scanned} 条，新增 ${data.imported} 条${dedupeText}${windowText}。${escapeHtml(data.message || "")}${llmText}${errorText}`;
   } finally {
     panel.classList.remove("is-crawling");
   }

@@ -11,6 +11,7 @@
     "user:reset-password": "node --disable-warning=ExperimentalWarning scripts/reset-user-password.js",
     "seed:history": "node --disable-warning=ExperimentalWarning scripts/seed-interruption-test-data.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
+    "test:crawler": "node scripts/run-crawler-tests.js",
     "test:api": "node --disable-warning=ExperimentalWarning scripts/smoke-api.js"
   },
   "engines": {

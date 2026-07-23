@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import argparse
+import difflib
+import hashlib
 import html
 import json
 import os
@@ -51,6 +53,11 @@ RADAR_FIELDS = {
 }
 
 CONSTRUCTION_KEYWORDS = ["修路", "施工", "排水", "排水工程", "道路", "封闭", "占路", "管线", "市政", "迁改"]
+FM_CONSTRUCTION_PATTERN = re.compile(
+    r"施工|养护|改扩建|道路工程|排水工程|管线工程|迁改|围挡|修路|占路施工|施工占路"
+)
+FM_IMPACT_PATTERN = re.compile(r"封闭|断交|占路|围挡|禁止通行|改道|缓行")
+DEDUPE_ACTIONS = ("封闭", "断交", "占路", "围挡", "养护", "改扩建", "排水", "管线", "迁改", "修路")
 
 ALLOWED_COMPANIES = ["滨海新区", "北辰", "城一", "城二", "城三", "东丽", "西青", "武清", "宁河", "静海", "宝坻", "津南", "蓟州", "需研判"]
 ALLOWED_CONSTRUCTION_TYPES = ["轨道施工", "排水施工", "道路养护", "水利施工", "管线施工", "市政施工"]
@@ -150,8 +157,7 @@ def fetch_text(url, timeout=8):
     ]
     result = subprocess.run(command, capture_output=True, timeout=timeout + 2)
     if result.returncode != 0:
-        error = result.stderr.decode("utf-8", errors="replace").strip() or f"curl exited with {result.returncode}"
-        raise RuntimeError(error)
+        raise RuntimeError(curl_failure_message(result))
     return result.stdout.decode("utf-8", errors="replace")
 
 
@@ -174,9 +180,40 @@ def post_json(url, payload, headers=None, timeout=60):
     command.append(url)
     result = subprocess.run(command, input=data, capture_output=True, timeout=timeout + 2)
     if result.returncode != 0:
-        error = result.stderr.decode("utf-8", errors="replace").strip() or f"curl exited with {result.returncode}"
-        raise RuntimeError(error)
+        raise RuntimeError(curl_failure_message(result))
     return json.loads(result.stdout.decode("utf-8", errors="replace"))
+
+
+def curl_failure_message(result):
+    if result.returncode == 28:
+        return "请求超时（curl 28）"
+    detail = result.stderr.decode("utf-8", errors="replace").strip()
+    return detail or f"网络请求失败（curl {result.returncode}）"
+
+
+def post_form_json(url, payload, timeout=30, referer=""):
+    command = [
+        "curl",
+        "-L",
+        "-s",
+        "--max-time",
+        str(timeout),
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/x-www-form-urlencoded; charset=UTF-8",
+        "-H",
+        "X-Requested-With: XMLHttpRequest",
+        "--data",
+        urllib.parse.urlencode(payload),
+    ]
+    if referer:
+        command.extend(["-e", referer])
+    command.append(url)
+    result = subprocess.run(command, capture_output=True, timeout=timeout + 2)
+    if result.returncode != 0:
+        raise RuntimeError(curl_failure_message(result))
+    return json.loads(result.stdout.decode("utf-8-sig", errors="replace"))
 
 
 def build_page_url(base_url, index):
@@ -197,13 +234,13 @@ def company_from_district(value):
 
 
 def pick_construction_type(text):
-    if "地铁" in text:
+    if "地铁" in text or "轨道" in text:
         return "轨道施工"
-    if "排水" in text:
+    if "排水" in text or "积水改造" in text:
         return "排水施工"
-    if "养护" in text:
+    if "养护" in text or "绿化施工" in text:
         return "道路养护"
-    if "水闸" in text or "河" in text:
+    if "水闸" in text or re.search(r"河道(?:治理|清淤|工程|施工)", text):
         return "水利施工"
     if "管线" in text or "管道" in text:
         return "管线施工"
@@ -220,13 +257,16 @@ def pick_start_date(text, fallback=""):
 
 
 def pick_route(text):
-    match = re.search(
-        r"([\u4e00-\u9fa5A-Za-z0-9]+(?:路|道|街|线|桥|站|口|河|大道|水闸)"
-        r"(?:（[^）]+）)?(?:至|与|—|-|到|、)?"
-        r"[\u4e00-\u9fa5A-Za-z0-9]*(?:路|道|街|线|桥|站|口|河|大道|水闸)?(?:（[^）]+）)?)",
-        text,
-    )
-    return match.group(1) if match else "需研判"
+    name = r"[\u4e00-\u9fa5A-Za-z0-9]{2,24}?(?:高速|大道|公路|大街|收费站|隧道|立交桥|立交|水闸|路|道|街|线|桥|站|口|河)"
+    section = re.search(fr"({name})(?:由|从)({name})(?:向|至|到)({name})", text)
+    if section:
+        return f"{section.group(1)}（{section.group(2)}至{section.group(3)}）"
+    matches = list(dict.fromkeys(re.findall(name, text)))
+    if not matches:
+        return "需研判"
+    if len(matches) > 1 and matches[0].endswith("高速"):
+        return "、".join(matches[:2])
+    return matches[0]
 
 
 def parse_date(value):
@@ -247,6 +287,53 @@ def filter_recent(items, days, base_date=None):
     start = anchor - timedelta(days=max(days - 1, 0))
     filtered = [item for item, item_date in dated_items if item_date and start <= item_date <= anchor]
     return filtered, f"{start.isoformat()} 至 {anchor.isoformat()}"
+
+
+def dedupe_text(value):
+    value = strip_html(str(value or ""))
+    value = re.sub(r"20\d{2}[年/-]\d{1,2}[月/-]\d{1,2}[日号]?", "", value)
+    return re.sub(r"[\W_]+", "", value).lower()
+
+
+def action_signature(item):
+    text = f"{item.get('constructionInfo', '')} {item.get('route', '')}"
+    return tuple(action for action in DEDUPE_ACTIONS if action in text)
+
+
+def dates_are_close(left, right, maximum_days=7):
+    left_date = parse_date(left.get("startDate") or left.get("updatedAt"))
+    right_date = parse_date(right.get("startDate") or right.get("updatedAt"))
+    return not left_date or not right_date or abs((left_date - right_date).days) <= maximum_days
+
+
+def is_cross_source_duplicate(left, right):
+    if left.get("source") == right.get("source"):
+        return False
+    left_route = dedupe_text(left.get("route"))
+    right_route = dedupe_text(right.get("route"))
+    if not left_route or left_route == dedupe_text("需研判") or left_route != right_route:
+        return False
+    if left.get("constructionType") != right.get("constructionType"):
+        return False
+    left_actions = action_signature(left)
+    right_actions = action_signature(right)
+    if not left_actions or left_actions != right_actions or not dates_are_close(left, right):
+        return False
+    left_info = dedupe_text(left.get("constructionInfo"))
+    right_info = dedupe_text(right.get("constructionInfo"))
+    similarity = difflib.SequenceMatcher(None, left_info, right_info).ratio()
+    return similarity >= 0.55
+
+
+def dedupe_cross_sources(items):
+    kept = []
+    removed = 0
+    for item in items:
+        if any(is_cross_source_duplicate(existing, item) for existing in kept):
+            removed += 1
+            continue
+        kept.append(item)
+    return kept, removed
 
 
 def radar_item(raw):
@@ -501,6 +588,84 @@ def parse_ga_fallback(source, list_item, reason=""):
     return item
 
 
+def html_lines(value):
+    value = html.unescape(str(value or ""))
+    value = re.sub(r"<br\s*/?>", "\n", value, flags=re.I)
+    value = re.sub(r"<[^>]+>", " ", value)
+    return [re.sub(r"\s+", " ", line).strip(" \t\r\n；;") for line in value.splitlines() if line.strip()]
+
+
+def fm_project_lines(content):
+    lines = html_lines(content)
+    if not FM_CONSTRUCTION_PATTERN.search(" ".join(lines)):
+        return []
+    projects = []
+    reason = ""
+    for line in lines:
+        if not line or line in {"【施工信息】", "施工信息"}:
+            continue
+        if re.fullmatch(r".{0,8}(?:施工预告|施工信息)[:：]?", line):
+            continue
+        if re.match(r"^因.{0,80}(?:施工|工程)[，,。；;]?$", line):
+            reason = line.rstrip("，,。；;")
+            continue
+        if FM_CONSTRUCTION_PATTERN.search(line):
+            projects.append(f"{reason}，{line}" if reason and not line.startswith("因") else line)
+            continue
+        if reason and FM_IMPACT_PATTERN.search(line):
+            projects.append(f"{reason}，{line}")
+    return list(dict.fromkeys(projects))
+
+
+def fm_record_date(value):
+    match = re.match(r"^(20\d{2}-\d{2}-\d{2})", str(value or ""))
+    return match.group(1) if match else ""
+
+
+def pick_fm_start_date(text, fallback):
+    explicit = re.search(
+        r"(?:自|于|从)\s*((?:20\d{2})[年/-]\d{1,2}[月/-]\d{1,2}[日号]?)",
+        text,
+    )
+    if explicit:
+        return normalize_cn_date(explicit.group(1), fallback)
+    timed = re.search(
+        r"预计\s*((?:20\d{2})[年/-]\d{1,2}[月/-]\d{1,2}[日号]?)\s*"
+        r"(?:凌晨|早晨|上午|中午|下午|晚间|晚上|\d{1,2}[时点])",
+        text,
+    )
+    return normalize_cn_date(timed.group(1), fallback) if timed else fallback
+
+
+def fm_source_url(source, project):
+    digest = hashlib.sha256(re.sub(r"\s+", "", project).encode("utf-8")).hexdigest()[:20]
+    public_url = source.get("publicUrl") or "https://fm1068.vbegin.cn/wechat/traffic"
+    return f"{public_url.split('#', 1)[0]}#project-{digest}"
+
+
+def parse_fm_record(source, record):
+    report_date = fm_record_date(record.get("submit") or record.get("start"))
+    items = []
+    for project in fm_project_lines(record.get("content")):
+        route_text = re.sub(r"^因[^，,]{0,100}(?:施工|工程)[，,]\s*", "", project)
+        items.append(
+            radar_item(
+                {
+                    "company": pick_company(project),
+                    "startDate": pick_fm_start_date(project, report_date),
+                    "source": source["name"],
+                    "constructionInfo": project[:220],
+                    "route": pick_route(route_text),
+                    "constructionType": pick_construction_type(project),
+                    "owner": "Admin",
+                    "updatedAt": report_date or date.today().isoformat(),
+                    "sourceUrl": fm_source_url(source, project),
+                }
+            )
+        )
+    return items
+
+
 def normalize_cn_date(value, fallback=""):
     value = strip_html(value)
     match = re.search(r"(20\d{2})[年/-](\d{1,2})[月/-](\d{1,2})", value)
@@ -513,10 +678,11 @@ def crawl_ga_traffic(source):
     list_items = []
     errors = []
     page_count = int(source.get("pages") or 2)
+    timeout = int(source.get("timeout") or 15)
     for page_index in range(page_count):
         page_url = build_page_url(source["url"], page_index)
         try:
-            list_html = fetch_text(page_url)
+            list_html = fetch_text(page_url, timeout=timeout)
             page_items = parse_ga_list(source, list_html)
             list_items.extend(page_items)
             if page_index == 0 and not page_items:
@@ -546,12 +712,46 @@ def crawl_ga_traffic(source):
             items.append(parse_ga_fallback(source, list_item, "超过详情页读取上限，使用列表标题整理"))
             continue
         try:
-            detail_html = fetch_text(list_item["url"])
+            detail_html = fetch_text(list_item["url"], timeout=timeout)
             items.append(parse_ga_detail(source, list_item, detail_html))
         except Exception as exc:
             errors.append({"source": list_item["title"], "error": str(exc)})
             items.append(parse_ga_fallback(source, list_item, "详情页读取失败，使用列表标题整理"))
     return items, errors, len(list_items)
+
+
+def crawl_fm1068_traffic(source):
+    response = post_form_json(
+        source["url"],
+        {"length": int(source.get("maxItems") or 100)},
+        timeout=int(source.get("timeout") or 30),
+        referer=source.get("publicUrl") or source["url"],
+    )
+    if int(response.get("status") or 0) != 200:
+        raise RuntimeError(response.get("error") or f"交通数据接口返回状态 {response.get('status')}")
+    records = response.get("data")
+    if not isinstance(records, list):
+        raise RuntimeError("交通数据接口未返回有效列表")
+
+    recent_days = int(source.get("recentDays") or 5)
+    dated_records = [(record, parse_date(fm_record_date(record.get("submit") or record.get("start")))) for record in records]
+    dates = [record_date for _, record_date in dated_records if record_date]
+    if dates:
+        anchor = max(dates)
+        start = anchor - timedelta(days=max(recent_days - 1, 0))
+        records = [
+            record for record, record_date in dated_records
+            if record_date and start <= record_date <= anchor
+        ]
+
+    items = []
+    for record in records:
+        items.extend(parse_fm_record(source, record))
+    unique = {}
+    for item in items:
+        unique.setdefault(item.get("sourceUrl") or item.get("constructionInfo"), item)
+    max_records = int(source.get("maxRecords") or 50)
+    return list(unique.values())[:max_records], [], len(records)
 
 
 def load_json(path):
@@ -577,6 +777,8 @@ def main():
         try:
             if source.get("siteType") == "tj-ga-traffic":
                 items, errors, count = crawl_ga_traffic(source)
+            elif source.get("siteType") == "fm1068-traffic":
+                items, errors, count = crawl_fm1068_traffic(source)
             else:
                 html_text = fetch_text(source["url"])
                 text = strip_html(html_text)
@@ -624,7 +826,10 @@ def main():
 
     if mode == "online":
         all_items, llm_result = enrich_with_deepseek(all_items)
+        all_items, deduplicated = dedupe_cross_sources(all_items)
+        scanned = len(all_items)
     else:
+        deduplicated = 0
         llm_result = {
             "mode": "skipped",
             "message": "实时采集失败，未调用 DeepSeek 分类。",
@@ -634,10 +839,18 @@ def main():
         "mode": mode,
         "llmMode": llm_result["mode"],
         "llmMessage": llm_result["message"],
-        "source": "天津市公安局交管通知公告",
+        "source": "、".join(source["name"] for source in sources),
+        "activeSources": [source["name"] for source in sources],
+        "replaceSources": list(dict.fromkeys(
+            replaced
+            for source in sources
+            for replaced in source.get("replaces", [])
+            if replaced
+        )),
         "recentDays": args.recent_days,
         "window": window,
         "scanned": scanned,
+        "deduplicated": deduplicated,
         "items": all_items,
         "errors": all_errors,
         "message": (

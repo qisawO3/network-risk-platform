@@ -9,6 +9,19 @@
     "maxDetails": 8,
     "recentDays": 5,
     "pages": 1,
+    "timeout": 15,
     "note": "天津市公安局通知公告-交管栏目，采集施工、修路、排水、管线等交通组织调整公告。"
+  },
+  {
+    "name": "天津交通广播实时路况",
+    "url": "https://fm1068.vbegin.cn/wechat/traffic",
+    "publicUrl": "https://fm1068.vbegin.cn/wechat/traffic",
+    "enabled": true,
+    "siteType": "fm1068-traffic",
+    "maxItems": 100,
+    "maxRecords": 50,
+    "recentDays": 5,
+    "timeout": 30,
+    "note": "天津交通广播实时路况，筛选施工、养护、改扩建、排水、管线、围挡等潜在传输管线隐患。"
   }
 ]

@@ -562,8 +562,17 @@ async function handleApi(req, res, url) {
     let imported = 0;
     if (isOnline) {
       const currentSource = crawlerResult.source || "天津市公安局交管通知公告";
+      const activeSources = Array.isArray(crawlerResult.activeSources)
+        ? crawlerResult.activeSources.map(String).filter(Boolean)
+        : [];
+      const replaceSources = Array.isArray(crawlerResult.replaceSources)
+        ? crawlerResult.replaceSources.map(String).filter(Boolean)
+        : [];
       const uniqueFetched = dedupeRisks(fetched);
-      const inserted = riskRepository.replaceRadarSources([currentSource, "隐患雷达"], uniqueFetched);
+      const inserted = riskRepository.replaceRadarSources(
+        [...new Set([currentSource, "隐患雷达", ...activeSources, ...replaceSources])],
+        uniqueFetched
+      );
       imported = inserted.length;
     }
     authRepository.audit({
@@ -580,6 +589,7 @@ async function handleApi(req, res, url) {
       source: crawlerResult.source || "天津市公安局交管通知公告",
       recentDays: crawlerResult.recentDays || 5,
       window: crawlerResult.window || "",
+      deduplicated: Number(crawlerResult.deduplicated || 0),
       llmMode: crawlerResult.llmMode || "disabled",
       llmMessage: crawlerResult.llmMessage || "",
       message: isOnline ? (crawlerResult.message || "采集整理完成，已导入隐患雷达。") : "实时采集失败，未导入任何数据；请稍后重试或检查本机到目标站的网络。",
